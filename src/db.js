@@ -799,4 +799,134 @@ export class CRMStore {
       .run(hashPassword(newPassword), row.id);
     return true;
   }
+
+  exportBackup() {
+    return {
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      customers: this.db.prepare('SELECT * FROM customers ORDER BY id ASC').all(),
+      category_options: this.db.prepare('SELECT * FROM category_options ORDER BY id ASC').all(),
+      telegram_messages: this.db.prepare('SELECT * FROM telegram_messages ORDER BY id ASC').all(),
+      settings: this.db.prepare('SELECT * FROM settings ORDER BY key ASC').all(),
+      users: this.db.prepare('SELECT * FROM users ORDER BY id ASC').all(),
+    };
+  }
+
+  importBackup(bundle) {
+    if (!bundle || bundle.version !== 1 || !Array.isArray(bundle.customers)) {
+      throw new Error('无效的备份文件格式');
+    }
+
+    const tx = this.db.transaction(() => {
+      this.db.prepare('DELETE FROM telegram_messages').run();
+      this.db.prepare('DELETE FROM customers').run();
+      this.db.prepare('DELETE FROM category_options').run();
+      this.db.prepare('DELETE FROM settings').run();
+
+      const insertCat = this.db.prepare(
+        'INSERT INTO category_options (id, category, name, sort_order, created_at) VALUES (?, ?, ?, ?, ?)'
+      );
+      for (const c of bundle.category_options || []) {
+        insertCat.run(
+          c.id ?? null,
+          c.category,
+          c.name,
+          c.sort_order ?? 0,
+          c.created_at || new Date().toISOString()
+        );
+      }
+
+      const insertCust = this.db.prepare(`
+        INSERT INTO customers (
+          id, name, company, title, needed_product, contact_type,
+          phone, email, wechat, telegram_username, telegram_chat_id,
+          website, address, tags, notes, raw_ocr_text, image_path,
+          source, created_by, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      for (const c of bundle.customers || []) {
+        insertCust.run(
+          c.id ?? null,
+          c.name || '',
+          c.company || '',
+          c.title || '',
+          c.needed_product || '',
+          c.contact_type || '',
+          c.phone || '',
+          c.email || '',
+          c.wechat || '',
+          c.telegram_username || '',
+          c.telegram_chat_id || '',
+          c.website || '',
+          c.address || '',
+          c.tags || '',
+          c.notes || '',
+          c.raw_ocr_text || '',
+          c.image_path || '',
+          c.source || 'web',
+          c.created_by || '',
+          c.created_at || new Date().toISOString(),
+          c.updated_at || new Date().toISOString()
+        );
+      }
+
+      const insertMsg = this.db.prepare(`
+        INSERT INTO telegram_messages (
+          id, customer_id, chat_id, username, sender_name,
+          direction, message_type, content, media_path, telegram_message_id, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      for (const m of bundle.telegram_messages || []) {
+        insertMsg.run(
+          m.id ?? null,
+          m.customer_id ?? null,
+          String(m.chat_id),
+          m.username || '',
+          m.sender_name || '',
+          m.direction || 'in',
+          m.message_type || 'text',
+          m.content || '',
+          m.media_path || '',
+          m.telegram_message_id ?? null,
+          m.created_at || new Date().toISOString()
+        );
+      }
+
+      const insertSetting = this.db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)');
+      for (const s of bundle.settings || []) {
+        insertSetting.run(s.key, String(s.value ?? ''));
+      }
+
+      const upsertUser = this.db.prepare(`
+        INSERT INTO users (email, name, role, password_hash, active, last_login_at, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(email) DO UPDATE SET
+          name = excluded.name,
+          role = excluded.role,
+          password_hash = excluded.password_hash,
+          active = excluded.active,
+          updated_at = excluded.updated_at
+      `);
+      for (const u of bundle.users || []) {
+        if (!u.email || !u.password_hash) continue;
+        upsertUser.run(
+          String(u.email).trim().toLowerCase(),
+          u.name || '',
+          u.role === 'admin' ? 'admin' : 'sales',
+          u.password_hash,
+          u.active ? 1 : 0,
+          u.last_login_at || '',
+          u.created_at || new Date().toISOString(),
+          u.updated_at || new Date().toISOString()
+        );
+      }
+    });
+
+    tx();
+    return {
+      customers: (bundle.customers || []).length,
+      categories: (bundle.category_options || []).length,
+      messages: (bundle.telegram_messages || []).length,
+    };
+  }
 }

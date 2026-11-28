@@ -355,6 +355,18 @@
               </div>
             </div>
 
+            <div class="card admin-only" id="backup-restore-card">
+              <h3>💾 完整数据迁移（备份与还原）</h3>
+              <p class="muted small">用于把本机所有客户数据、分类、名片图片、账号及 Telegram Bot 配置一键迁移到 AWS 等新服务器。</p>
+              <div class="export-actions">
+                <button type="button" class="btn btn-primary" id="export-backup-btn">⬇️ 导出完整备份 (.json)</button>
+                <label class="btn btn-outline" style="cursor:pointer;">
+                  ⬆️ 导入备份并还原
+                  <input type="file" id="import-backup-input" accept=".json,application/json" hidden />
+                </label>
+              </div>
+            </div>
+
             <div class="card admin-only" id="settings-categories-card">
               <h3>🏷️ 分类管理（需求产品 / 联系人类型）</h3>
               <p class="muted small">管理员可手动添加、修改或删除「客户需求的产品」和「联系人类型」下拉选项；在录入客户时手动输入的新分类也会自动加入下拉菜单。</p>

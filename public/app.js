@@ -1014,6 +1014,34 @@ $('#cust-export-btn').addEventListener('click', () => triggerExcelExport(true));
 $('#settings-export-all').addEventListener('click', () => triggerExcelExport(false));
 $('#settings-export-filtered').addEventListener('click', () => triggerExcelExport(true));
 
+$('#export-backup-btn')?.addEventListener('click', () => {
+  window.location.href = '/api/backup/export';
+});
+
+$('#import-backup-input')?.addEventListener('change', async (e) => {
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if (!file) return;
+  try {
+    toast('正在导入备份并还原数据库...');
+    const text = await file.text();
+    const bundle = JSON.parse(text);
+    const res = await api('/api/backup/import', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(bundle),
+    });
+    if (res.categories) setCategories(res.categories);
+    if (res.stats) updateStatsUI(res.stats);
+    if (res.telegram) updateTelegramStatusUI(res.telegram);
+    await loadCustomers();
+    await loadSettingsAndMeta();
+    toast(`还原成功：共恢复 ${res.summary?.customers ?? 0} 位客户`, 'success');
+  } catch (err) {
+    toast(`导入失败: ${err.message}`, 'error');
+  }
+});
+
 // Telegram tab
 async function loadTelegramThreads() {
   const [status, threadData] = await Promise.all([

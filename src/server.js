@@ -75,7 +75,7 @@ export function createApp({
   });
 
   const app = express();
-  app.use(express.json({ limit: '10mb' }));
+  app.use(express.json({ limit: '50mb' }));
   app.use(express.static(publicDir));
 
   function parseCookies(cookieHeader = '') {
@@ -509,6 +509,67 @@ export function createApp({
       res.json({ ok: true, telegram: telegramService.getStatus() });
     } catch (err) {
       res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Full database + uploads backup/restore (Admin only)
+  app.get('/api/backup/export', requireAuth, requireAdmin, (_req, res) => {
+    try {
+      const backup = store.exportBackup();
+      const files = [];
+      if (fs.existsSync(uploadsDir)) {
+        for (const name of fs.readdirSync(uploadsDir)) {
+          const full = path.join(uploadsDir, name);
+          if (fs.statSync(full).isFile()) {
+            files.push({
+              filename: name,
+              base64: fs.readFileSync(full).toString('base64'),
+            });
+          }
+        }
+      }
+      backup.uploads = files;
+      const filename = `cardcrm_backup_${new Date().toISOString().slice(0, 10)}.json`;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.send(JSON.stringify(backup));
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/backup/import', requireAuth, requireAdmin, async (req, res) => {
+    try {
+      const bundle = req.body;
+      const summary = store.importBackup(bundle);
+
+      fs.mkdirSync(uploadsDir, { recursive: true });
+      for (const file of bundle.uploads || []) {
+        if (!file?.filename || !file?.base64) continue;
+        const safeName = path.basename(String(file.filename));
+        if (!safeName) continue;
+        fs.writeFileSync(path.join(uploadsDir, safeName), Buffer.from(file.base64, 'base64'));
+      }
+
+      if (getEffectiveSettings().telegram_bot_token) {
+        try {
+          await telegramService.start();
+        } catch {
+          // ignore transient telegram error during restore
+        }
+      } else {
+        await telegramService.stop();
+      }
+
+      res.json({
+        ok: true,
+        summary,
+        stats: store.getStats(),
+        categories: store.listCategoryOptions(),
+        telegram: telegramService.getStatus(),
+      });
+    } catch (err) {
+      res.status(400).json({ error: err.message });
     }
   });
 

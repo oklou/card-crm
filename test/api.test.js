@@ -198,6 +198,53 @@ if let tiff = image.tiffRepresentation,
     assert.equal(sheet.getCell('H2').value, 'haochen@nebula.cn');
     assert.equal(sheet.getCell('J2').value, '@chenhao_tg');
     assert.equal(sheet.getCell('R2').value, '销售员小王');
+
+    // 5. Full backup export and import into a second fresh server instance
+    const backupResp = await fetch(`${baseUrl}/api/backup/export`, {
+      headers: { Cookie: adminCookie },
+    });
+    assert.equal(backupResp.status, 200);
+    const backupBundle = await backupResp.json();
+    assert.equal(backupBundle.customers.length, 1);
+    assert.equal(backupBundle.uploads.length, 1);
+
+    const tmpDir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'cardcrm-api2-'));
+    const app2 = createApp({
+      dataDir: path.join(tmpDir2, 'data'),
+      uploadsDir: path.join(tmpDir2, 'uploads'),
+      seedDefaults: false,
+    });
+    const server2 = await new Promise((resolve) => {
+      const s = app2.app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    try {
+      const base2 = `http://127.0.0.1:${server2.address().port}`;
+      const login2 = await fetch(`${base2}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'kanranhu@zep-tech.net', password: '62790100' }),
+      });
+      const cookie2 = login2.headers.get('set-cookie').split(';')[0];
+
+      const impResp = await fetch(`${base2}/api/backup/import`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: cookie2 },
+        body: JSON.stringify(backupBundle),
+      });
+      assert.equal(impResp.status, 200);
+      const impData = await impResp.json();
+      assert.equal(impData.summary.customers, 1);
+
+      const list2 = await fetch(`${base2}/api/customers`, { headers: { Cookie: cookie2 } });
+      const list2Data = await list2.json();
+      assert.equal(list2Data.items.length, 1);
+      assert.equal(list2Data.items[0].needed_product, 'IPS GAS V2, IPS 316L');
+      assert.ok(fs.existsSync(path.join(tmpDir2, 'uploads', backupBundle.uploads[0].filename)));
+    } finally {
+      await new Promise((resolve) => server2.close(resolve));
+      app2.store.close();
+      fs.rmSync(tmpDir2, { recursive: true, force: true });
+    }
   } finally {
     await new Promise((resolve) => server.close(resolve));
     store.close();
