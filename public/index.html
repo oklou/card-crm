@@ -11,7 +11,28 @@
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <div class="app-shell">
+  <!-- Login Screen -->
+  <div class="login-screen hidden" id="login-screen">
+    <form class="card login-card" id="login-form">
+      <div class="login-brand">
+        <div class="brand-icon">📇</div>
+        <div>
+          <div class="brand-name">CardCRM</div>
+          <div class="brand-sub">智能名片客户管理系统</div>
+        </div>
+      </div>
+      <div class="duplicate-alert hidden" id="login-error" style="background:#fee2e2;color:#991b1b;"></div>
+      <label>登录账号 / 邮箱
+        <input type="text" name="email" placeholder="例如：kanranhu@zep-tech.net" autocomplete="username" required />
+      </label>
+      <label>登录密码
+        <input type="password" name="password" placeholder="请输入密码" autocomplete="current-password" required />
+      </label>
+      <button type="submit" class="btn btn-primary btn-block" id="login-submit-btn">登录系统</button>
+    </form>
+  </div>
+
+  <div class="app-shell hidden" id="app-shell">
     <!-- Desktop Sidebar -->
     <aside class="sidebar">
       <div class="brand">
@@ -40,6 +61,16 @@
       </nav>
 
       <div class="sidebar-footer">
+        <div class="user-box">
+          <div class="user-info-line">
+            <span id="sidebar-user-name">未登录</span>
+            <span class="mini-tag" id="sidebar-user-role"></span>
+          </div>
+          <div class="user-btn-row">
+            <button type="button" class="btn btn-sm btn-outline" id="open-pwd-btn">改密</button>
+            <button type="button" class="btn btn-sm btn-outline" id="sidebar-logout-btn">退出</button>
+          </div>
+        </div>
         <button class="btn btn-success btn-block" id="sidebar-export-btn">
           📥 导出 Excel (.xlsx)
         </button>
@@ -60,7 +91,8 @@
         </div>
         <div class="mobile-header-actions">
           <span class="tg-pill" id="header-tg-pill">TG 未连接</span>
-          <button class="btn btn-sm btn-success" id="mobile-export-btn">导出 Excel</button>
+          <button class="btn btn-sm btn-success" id="mobile-export-btn">导出</button>
+          <button class="btn btn-sm btn-outline" id="mobile-logout-btn">退出</button>
         </div>
       </header>
 
@@ -139,11 +171,11 @@
                     <div class="field-group full">
                       <div class="label-row">
                         <span>客户需求的产品（可多选）<span class="multi-count-badge" data-count-for="needed_product"></span></span>
-                        <button type="button" class="link-btn open-cat-mgr">管理分类</button>
+                        <button type="button" class="link-btn open-cat-mgr admin-only">管理分类</button>
                       </div>
                       <div class="multi-select-box" data-target="needed_product" data-category="product">
                         <div class="multi-chips"></div>
-                        <div class="multi-add-row">
+                        <div class="multi-add-row admin-only">
                           <input type="text" class="multi-custom-input" placeholder="手动输入新产品种类并点添加（自动加入选项）" />
                           <button type="button" class="btn btn-sm btn-outline multi-add-btn">+ 添加</button>
                         </div>
@@ -153,7 +185,7 @@
                     <div class="field-group">
                       <div class="label-row">
                         <label for="scan-contact-type">联系人类型</label>
-                        <button type="button" class="link-btn open-cat-mgr">管理分类</button>
+                        <button type="button" class="link-btn open-cat-mgr admin-only">管理分类</button>
                       </div>
                       <div class="combo-field">
                         <select id="scan-contact-type" class="combo-select" data-target="contact_type" data-category="contact_type"></select>
@@ -226,7 +258,7 @@
               <select id="filter-contact-type" class="filter-select">
                 <option value="">全部联系人类型</option>
               </select>
-              <button type="button" class="btn btn-outline btn-sm" id="manage-categories-btn">🏷️ 分类管理</button>
+              <button type="button" class="btn btn-outline btn-sm admin-only" id="manage-categories-btn">🏷️ 分类管理</button>
             </div>
             <div class="tag-filters" id="tag-filters"></div>
           </div>
@@ -280,6 +312,41 @@
 
           <div class="settings-grid">
             <div class="card">
+              <h3>🔐 当前登录账户</h3>
+              <p class="muted small" id="settings-current-user">-</p>
+              <div class="export-actions">
+                <button type="button" class="btn btn-outline" id="settings-change-pwd-btn">修改我的密码</button>
+                <button type="button" class="btn btn-outline" id="settings-logout-btn">退出登录</button>
+              </div>
+            </div>
+
+            <div class="card admin-only" id="users-admin-card">
+              <h3>👤 登录账户管理（管理员 / 销售人员）</h3>
+              <p class="muted small">管理员可创建并管理销售人员登录账号，支持重置密码、停用/启用或删除账号。</p>
+              <form class="form-grid" id="add-user-form" style="margin-bottom:14px;">
+                <label>登录账号 / 邮箱 *
+                  <input type="text" name="email" placeholder="例如：sales1@zep-tech.net" required />
+                </label>
+                <label>姓名 / 备注名
+                  <input type="text" name="name" placeholder="例如：销售-李明" />
+                </label>
+                <label>初始密码 * (至少 6 位)
+                  <input type="password" name="password" placeholder="至少 6 位" minlength="6" required autocomplete="new-password" />
+                </label>
+                <label>账户角色
+                  <select name="role">
+                    <option value="sales">销售人员 (sales)</option>
+                    <option value="admin">管理员 (admin)</option>
+                  </select>
+                </label>
+                <div class="full" style="display:flex;justify-content:flex-end;">
+                  <button type="submit" class="btn btn-primary btn-sm">+ 添加登录账户</button>
+                </div>
+              </form>
+              <div class="users-list" id="users-list"></div>
+            </div>
+
+            <div class="card">
               <h3>📥 Excel 数据库导出</h3>
               <p class="muted small">导出为标准 <code>.xlsx</code> 文件，包含「客户信息」和「Telegram 交流记录」两个工作表，支持 Excel / WPS / Numbers 打开。</p>
               <div class="export-actions">
@@ -288,7 +355,7 @@
               </div>
             </div>
 
-            <div class="card">
+            <div class="card admin-only" id="settings-categories-card">
               <h3>🏷️ 分类管理（需求产品 / 联系人类型）</h3>
               <p class="muted small">管理员可手动添加、修改或删除「客户需求的产品」和「联系人类型」下拉选项；在录入客户时手动输入的新分类也会自动加入下拉菜单。</p>
               <div class="export-actions">
@@ -302,7 +369,7 @@
               <div id="lan-urls-box" class="lan-urls"></div>
             </div>
 
-            <form class="card" id="settings-form">
+            <form class="card admin-only" id="settings-form">
               <h3>🤖 Telegram Bot 连接配置</h3>
               <p class="muted small">在 Telegram 中找 <strong>@BotFather</strong> 创建机器人获取 Token。连接后：给 Bot 发名片照片会自动识别入库；发送 <code>/export</code> 可直接在 Telegram 里收到 Excel 文件。</p>
               <div class="form-grid">
@@ -402,11 +469,11 @@
           <div class="field-group full">
             <div class="label-row">
               <span>客户需求的产品（可多选）<span class="multi-count-badge" data-count-for="needed_product"></span></span>
-              <button type="button" class="link-btn open-cat-mgr">管理分类</button>
+              <button type="button" class="link-btn open-cat-mgr admin-only">管理分类</button>
             </div>
             <div class="multi-select-box" data-target="needed_product" data-category="product">
               <div class="multi-chips"></div>
-              <div class="multi-add-row">
+              <div class="multi-add-row admin-only">
                 <input type="text" class="multi-custom-input" placeholder="手动输入新产品种类并点添加（自动加入选项）" />
                 <button type="button" class="btn btn-sm btn-outline multi-add-btn">+ 添加</button>
               </div>
@@ -416,7 +483,7 @@
           <div class="field-group">
             <div class="label-row">
               <label for="edit-contact-type">联系人类型</label>
-              <button type="button" class="link-btn open-cat-mgr">管理分类</button>
+              <button type="button" class="link-btn open-cat-mgr admin-only">管理分类</button>
             </div>
             <div class="combo-field">
               <select id="edit-contact-type" class="combo-select" data-target="contact_type" data-category="contact_type"></select>
@@ -507,6 +574,29 @@
       <div class="modal-foot">
         <button type="button" class="btn btn-outline" data-close="category-modal">完成</button>
       </div>
+    </div>
+  </div>
+
+  <!-- Change Own Password Modal -->
+  <div class="modal hidden" id="password-modal">
+    <div class="modal-backdrop" data-close="password-modal"></div>
+    <div class="modal-card small-modal">
+      <div class="modal-head">
+        <strong>🔑 修改登录密码</strong>
+        <button class="icon-btn" data-close="password-modal">✕</button>
+      </div>
+      <form id="password-modal-form" class="modal-body">
+        <label>原密码
+          <input type="password" name="oldPassword" required autocomplete="current-password" />
+        </label>
+        <label>新密码 (至少 6 位)
+          <input type="password" name="newPassword" minlength="6" required autocomplete="new-password" />
+        </label>
+        <div class="modal-foot">
+          <button type="button" class="btn btn-outline" data-close="password-modal">取消</button>
+          <button type="submit" class="btn btn-primary">确认修改</button>
+        </div>
+      </form>
     </div>
   </div>
 

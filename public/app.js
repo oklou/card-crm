@@ -1,4 +1,9 @@
 const state = {
+  user: null,
+  users: [],
+  resetPwdUserId: null,
+  confirmDeleteUserId: null,
+  sseSource: null,
   customers: [],
   tags: [],
   categories: { product: [], contact_type: [] },
@@ -41,6 +46,9 @@ async function api(url, options = {}) {
   const resp = await fetch(url, options);
   const contentType = resp.headers.get('content-type') || '';
   const data = contentType.includes('application/json') ? await resp.json() : await resp.text();
+  if (resp.status === 401 && !url.startsWith('/api/auth/')) {
+    showLoginScreen();
+  }
   if (!resp.ok) {
     throw new Error(data?.error || `请求失败 (${resp.status})`);
   }
@@ -481,10 +489,11 @@ function refreshAllCategorySelects() {
     const currentVal = input ? input.value.trim() : '';
     const opts = state.categories[cat] || [];
 
+    const isAdmin = state.user?.role === 'admin';
     sel.innerHTML = [
       '<option value="">-- 请选择 --</option>',
       ...opts.map((o) => `<option value="${escapeHtml(o.name)}">${escapeHtml(o.name)}</option>`),
-      '<option value="__custom__">+ 手动输入新分类...</option>',
+      ...(isAdmin ? ['<option value="__custom__">+ 手动输入新分类...</option>'] : []),
     ].join('');
 
     if (currentVal) {
@@ -827,6 +836,7 @@ function renderCustomers() {
         <div class="cust-tags">
           ${products.map((p) => `<span class="mini-tag product">📦 ${escapeHtml(p)}</span>`).join('')}
           ${c.contact_type ? `<span class="mini-tag ctype">🪪 ${escapeHtml(c.contact_type)}</span>` : ''}
+          ${c.created_by ? `<span class="mini-tag">👤 ${escapeHtml(c.created_by)}</span>` : ''}
           ${c.telegram_chat_id ? `<span class="mini-tag tg">Bot 已绑定</span>` : ''}
           ${tags.map((t) => `<span class="mini-tag">${escapeHtml(t)}</span>`).join('')}
         </div>
@@ -1224,6 +1234,12 @@ async function loadMeta() {
 
 async function loadSettingsAndMeta() {
   await loadMeta();
+  if (state.user?.role === 'admin') {
+    await Promise.all([loadAdminSettings(), loadUsers()]);
+  }
+}
+
+async function loadAdminSettings() {
   const s = await api('/api/settings');
   const form = $('#settings-form');
   for (const el of form.elements) {
@@ -1232,6 +1248,179 @@ async function loadSettingsAndMeta() {
     }
   }
 }
+
+async function loadUsers() {
+  if (state.user?.role !== 'admin') return;
+  const data = await api('/api/users');
+  state.users = data.users || [];
+  renderUsers();
+}
+
+function renderUsers() {
+  const box = $('#users-list');
+  if (!box) return;
+  if (!state.users.length) {
+    box.innerHTML = '<div class="muted small">暂无账户</div>';
+    return;
+  }
+
+  box.innerHTML = state.users
+    .map((u) => {
+      const isSelf = state.user && u.id === state.user.id;
+      const roleLabel = u.role === 'admin' ? '管理员' : '销售人员';
+      const statusBadge = u.active
+        ? '<span class="mini-tag tg">启用中</span>'
+        : '<span class="mini-tag" style="background:#fee2e2;color:#991b1b;">已停用</span>';
+      const resetting = state.resetPwdUserId === u.id;
+      const confirmingDel = state.confirmDeleteUserId === u.id;
+
+      return `
+      <div class="user-row" data-id="${u.id}">
+        <div class="user-row-top">
+          <div>
+            <strong>${escapeHtml(u.name || u.email)}</strong>
+            <span class="muted small">(${escapeHtml(u.email)})</span>
+          </div>
+          <div class="cust-tags">
+            <span class="mini-tag ${u.role === 'admin' ? 'product' : ''}">${roleLabel}</span>
+            ${statusBadge}
+          </div>
+        </div>
+        <div class="user-row-meta">
+          最近登录：${u.last_login_at ? escapeHtml(u.last_login_at) : '从未登录'}
+        </div>
+        ${
+          resetting
+            ? `<div class="user-inline-reset">
+                 <input type="password" class="user-pwd-input" data-id="${u.id}" placeholder="输入新密码（至少 6 位）" minlength="6" />
+                 <button type="button" class="btn btn-sm btn-primary user-save-pwd-btn" data-id="${u.id}">保存密码</button>
+                 <button type="button" class="btn btn-sm btn-outline user-cancel-pwd-btn">取消</button>
+               </div>`
+            : `<div class="user-row-actions">
+                 <button type="button" class="btn btn-sm btn-outline user-reset-pwd-btn" data-id="${u.id}">重置密码</button>
+                 ${
+                   !isSelf
+                     ? `<button type="button" class="btn btn-sm btn-outline user-toggle-active-btn" data-id="${u.id}" data-active="${u.active ? '1' : '0'}">${u.active ? '停用' : '启用'}</button>
+                        ${
+                          confirmingDel
+                            ? `<button type="button" class="btn btn-sm btn-danger user-confirm-del-btn" data-id="${u.id}">确认删除</button>
+                               <button type="button" class="btn btn-sm btn-outline user-cancel-del-btn">取消</button>`
+                            : `<button type="button" class="btn btn-sm btn-outline user-del-btn" data-id="${u.id}">删除</button>`
+                        }`
+                     : '<span class="muted small" style="align-self:center;">当前登录账号</span>'
+                 }
+               </div>`
+        }
+      </div>`;
+    })
+    .join('');
+
+  box.querySelectorAll('.user-reset-pwd-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.confirmDeleteUserId = null;
+      state.resetPwdUserId = Number(btn.dataset.id);
+      renderUsers();
+      box.querySelector(`.user-pwd-input[data-id="${btn.dataset.id}"]`)?.focus();
+    });
+  });
+
+  box.querySelectorAll('.user-cancel-pwd-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.resetPwdUserId = null;
+      renderUsers();
+    });
+  });
+
+  box.querySelectorAll('.user-save-pwd-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = Number(btn.dataset.id);
+      const pwd = box.querySelector(`.user-pwd-input[data-id="${id}"]`)?.value || '';
+      if (pwd.length < 6) {
+        toast('新密码至少 6 位', 'error');
+        return;
+      }
+      try {
+        const res = await api(`/api/users/${id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password: pwd }),
+        });
+        state.resetPwdUserId = null;
+        state.users = res.users || [];
+        renderUsers();
+        toast('密码已重置', 'success');
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    });
+  });
+
+  box.querySelectorAll('.user-toggle-active-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = Number(btn.dataset.id);
+      const nextActive = btn.dataset.active !== '1';
+      try {
+        const res = await api(`/api/users/${id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ active: nextActive }),
+        });
+        state.users = res.users || [];
+        renderUsers();
+        toast(nextActive ? '账号已启用' : '账号已停用', 'success');
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    });
+  });
+
+  box.querySelectorAll('.user-del-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.resetPwdUserId = null;
+      state.confirmDeleteUserId = Number(btn.dataset.id);
+      renderUsers();
+    });
+  });
+
+  box.querySelectorAll('.user-cancel-del-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.confirmDeleteUserId = null;
+      renderUsers();
+    });
+  });
+
+  box.querySelectorAll('.user-confirm-del-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      try {
+        const res = await api(`/api/users/${btn.dataset.id}`, { method: 'DELETE' });
+        state.confirmDeleteUserId = null;
+        state.users = res.users || [];
+        renderUsers();
+        toast('已删除账号');
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    });
+  });
+}
+
+$('#add-user-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const payload = Object.fromEntries(new FormData(e.target).entries());
+  try {
+    const res = await api('/api/users', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    e.target.reset();
+    state.users = res.users || [];
+    renderUsers();
+    toast('已添加登录账户', 'success');
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+});
 
 $('#settings-form').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -1265,7 +1454,11 @@ $('#tg-toggle-btn').addEventListener('click', async () => {
 
 // SSE Real-time updates
 function connectSSE() {
+  if (state.sseSource) {
+    state.sseSource.close();
+  }
   const es = new EventSource('/api/events');
+  state.sseSource = es;
   es.addEventListener('customer_created', () => {
     loadMeta();
     if ($('#tab-customers').classList.contains('active')) loadCustomers();
@@ -1298,7 +1491,104 @@ function connectSSE() {
   });
 }
 
-// Init
-loadMeta();
-loadCustomers();
-connectSSE();
+// Auth flow
+function applyRolePermissions() {
+  const user = state.user;
+  const isAdmin = user?.role === 'admin';
+  document.querySelectorAll('.admin-only').forEach((el) => {
+    el.classList.toggle('hidden', !isAdmin);
+  });
+  if (user) {
+    const roleText = isAdmin ? '管理员' : '销售人员';
+    $('#sidebar-user-name').textContent = user.name || user.email;
+    $('#sidebar-user-role').textContent = roleText;
+    $('#settings-current-user').textContent = `当前账号：${user.name || ''} (${user.email}) · 角色：${roleText}`;
+  }
+  refreshAllCategorySelects();
+}
+
+function showLoginScreen() {
+  state.user = null;
+  if (state.sseSource) {
+    state.sseSource.close();
+    state.sseSource = null;
+  }
+  $('#app-shell').classList.add('hidden');
+  $('#login-screen').classList.remove('hidden');
+}
+
+function showAppShell(user) {
+  state.user = user;
+  $('#login-error').classList.add('hidden');
+  $('#login-screen').classList.add('hidden');
+  $('#app-shell').classList.remove('hidden');
+  applyRolePermissions();
+  loadMeta();
+  loadCustomers();
+  connectSSE();
+}
+
+$('#login-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const errBox = $('#login-error');
+  errBox.classList.add('hidden');
+  const payload = Object.fromEntries(new FormData(e.target).entries());
+  try {
+    const res = await api('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    e.target.reset();
+    showAppShell(res.user);
+    toast(`欢迎回来，${res.user.name || res.user.email}`, 'success');
+  } catch (err) {
+    errBox.textContent = err.message;
+    errBox.classList.remove('hidden');
+  }
+});
+
+async function handleLogout() {
+  try {
+    await api('/api/auth/logout', { method: 'POST' });
+  } catch {
+    // ignore
+  }
+  showLoginScreen();
+  toast('已退出登录');
+}
+
+$('#sidebar-logout-btn').addEventListener('click', handleLogout);
+$('#mobile-logout-btn').addEventListener('click', handleLogout);
+$('#settings-logout-btn').addEventListener('click', handleLogout);
+
+$('#open-pwd-btn').addEventListener('click', () => openModal('password-modal'));
+$('#settings-change-pwd-btn').addEventListener('click', () => openModal('password-modal'));
+
+$('#password-modal-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const payload = Object.fromEntries(new FormData(e.target).entries());
+  try {
+    await api('/api/auth/password', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    closeModal('password-modal');
+    e.target.reset();
+    toast('密码修改成功', 'success');
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+});
+
+async function bootstrapApp() {
+  try {
+    const res = await api('/api/auth/me');
+    showAppShell(res.user);
+  } catch {
+    showLoginScreen();
+  }
+}
+
+bootstrapApp();

@@ -1,6 +1,22 @@
 import Database from 'better-sqlite3';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+
+export function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(String(password), salt, 64).toString('hex');
+  return `${salt}:${hash}`;
+}
+
+export function verifyPassword(password, stored) {
+  if (!stored || !stored.includes(':')) return false;
+  const [salt, origHash] = stored.split(':');
+  const derived = crypto.scryptSync(String(password), salt, 64);
+  const origBuf = Buffer.from(origHash, 'hex');
+  if (derived.length !== origBuf.length) return false;
+  return crypto.timingSafeEqual(derived, origBuf);
+}
 
 export function initDatabase(dbPath) {
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
@@ -60,12 +76,32 @@ export function initDatabase(dbPath) {
       value TEXT DEFAULT ''
     );
 
+    CREATE TABLE IF NOT EXISTS users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      name TEXT DEFAULT '',
+      role TEXT NOT NULL DEFAULT 'sales' CHECK(role IN ('admin', 'sales')),
+      password_hash TEXT NOT NULL,
+      active INTEGER NOT NULL DEFAULT 1,
+      last_login_at TEXT DEFAULT '',
+      created_at TEXT DEFAULT (datetime('now', 'localtime')),
+      updated_at TEXT DEFAULT (datetime('now', 'localtime'))
+    );
+
+    CREATE TABLE IF NOT EXISTS sessions (
+      token TEXT PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      expires_at TEXT NOT NULL,
+      created_at TEXT DEFAULT (datetime('now', 'localtime'))
+    );
+
     CREATE INDEX IF NOT EXISTS idx_customers_name ON customers(name);
     CREATE INDEX IF NOT EXISTS idx_customers_company ON customers(company);
     CREATE INDEX IF NOT EXISTS idx_customers_phone ON customers(phone);
     CREATE INDEX IF NOT EXISTS idx_customers_tg_chat ON customers(telegram_chat_id);
     CREATE INDEX IF NOT EXISTS idx_messages_chat ON telegram_messages(chat_id);
     CREATE INDEX IF NOT EXISTS idx_messages_customer ON telegram_messages(customer_id);
+    CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
   `);
 
   // Migrate older databases if columns are missing before creating indexes on them
@@ -76,11 +112,21 @@ export function initDatabase(dbPath) {
   if (!cols.includes('contact_type')) {
     db.exec("ALTER TABLE customers ADD COLUMN contact_type TEXT DEFAULT ''");
   }
+  if (!cols.includes('created_by')) {
+    db.exec("ALTER TABLE customers ADD COLUMN created_by TEXT DEFAULT ''");
+  }
 
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_customers_product ON customers(needed_product);
     CREATE INDEX IF NOT EXISTS idx_customers_contact_type ON customers(contact_type);
   `);
+
+  const userCount = db.prepare('SELECT COUNT(*) AS cnt FROM users').get().cnt;
+  if (userCount === 0) {
+    db.prepare(
+      'INSERT INTO users (email, name, role, password_hash, active) VALUES (?, ?, ?, ?, 1)'
+    ).run('kanranhu@zep-tech.net', '管理员', 'admin', hashPassword('62790100'));
+  }
 
   return new CRMStore(db);
 }
@@ -103,6 +149,7 @@ const CUSTOMER_FIELDS = [
   'raw_ocr_text',
   'image_path',
   'source',
+  'created_by',
 ];
 
 function cleanTelegramUsername(val) {
@@ -128,6 +175,26 @@ function normalizeMultiValues(val) {
   return parseMultiValues(val).join(', ');
 }
 
+export const DEFAULT_PRODUCT_CATEGORIES = [
+  'IPS GAS',
+  'IPS Water',
+  'IPS FKM',
+  'IPS 316L',
+  'IPS 304',
+  '316L',
+  '304',
+  'Carbon Steel',
+  'Copper US',
+  'Copper M EU',
+  'Copper V EU',
+  'Copper Nickel',
+  'IPS Valve',
+  'IPS Valve 316L',
+  '316L Valve',
+  'Carbon Steel Valve',
+  'Brass Valve',
+];
+
 export class CRMStore {
   constructor(db) {
     this.db = db;
@@ -135,6 +202,24 @@ export class CRMStore {
 
   close() {
     this.db.close();
+  }
+
+  seedDefaultCategories() {
+    const flag = this.db
+      .prepare("SELECT value FROM settings WHERE key = 'seeded_default_products'")
+      .get();
+    if (flag?.value === '1') return;
+    const tx = this.db.transaction(() => {
+      for (const name of DEFAULT_PRODUCT_CATEGORIES) {
+        this.ensureCategoryOption('product', name);
+      }
+      this.db
+        .prepare(
+          "INSERT INTO settings (key, value) VALUES ('seeded_default_products', '1') ON CONFLICT(key) DO UPDATE SET value = '1'"
+        )
+        .run();
+    });
+    tx();
   }
 
   ensureCategoryOption(category, name) {
@@ -528,5 +613,190 @@ export class CRMStore {
     });
     tx(Object.entries(obj));
     return this.getSettings();
+  }
+
+  sanitizeUser(row) {
+    if (!row) return null;
+    return {
+      id: row.id,
+      email: row.email,
+      name: row.name,
+      role: row.role,
+      active: Boolean(row.active),
+      last_login_at: row.last_login_at || '',
+      created_at: row.created_at || '',
+      updated_at: row.updated_at || '',
+    };
+  }
+
+  authenticateUser(email, password) {
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    if (!cleanEmail || !password) return null;
+    const row = this.db
+      .prepare('SELECT * FROM users WHERE LOWER(email) = ? LIMIT 1')
+      .get(cleanEmail);
+    if (!row) return null;
+    if (!verifyPassword(password, row.password_hash)) return null;
+    if (!row.active) {
+      throw new Error('该账户已被停用，请联系管理员');
+    }
+    this.db
+      .prepare("UPDATE users SET last_login_at = datetime('now', 'localtime') WHERE id = ?")
+      .run(row.id);
+    return this.sanitizeUser(this.db.prepare('SELECT * FROM users WHERE id = ?').get(row.id));
+  }
+
+  createSession(userId, ttlDays = 30) {
+    const token = crypto.randomBytes(32).toString('hex');
+    this.db
+      .prepare("INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, datetime('now', 'localtime', ?))")
+      .run(token, Number(userId), `+${Number(ttlDays)} days`);
+    return token;
+  }
+
+  getSessionUser(token) {
+    if (!token) return null;
+    const row = this.db
+      .prepare(`
+        SELECT u.* FROM sessions s
+        JOIN users u ON s.user_id = u.id
+        WHERE s.token = ? AND s.expires_at > datetime('now', 'localtime') AND u.active = 1
+        LIMIT 1
+      `)
+      .get(String(token));
+    return this.sanitizeUser(row);
+  }
+
+  deleteSession(token) {
+    if (!token) return;
+    this.db.prepare('DELETE FROM sessions WHERE token = ?').run(String(token));
+  }
+
+  listUsers() {
+    const rows = this.db
+      .prepare('SELECT * FROM users ORDER BY role ASC, id ASC')
+      .all();
+    return rows.map((r) => this.sanitizeUser(r));
+  }
+
+  getUser(id) {
+    const row = this.db.prepare('SELECT * FROM users WHERE id = ?').get(Number(id));
+    return this.sanitizeUser(row);
+  }
+
+  createUser({ email, name = '', password, role = 'sales' }) {
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    if (!cleanEmail) throw new Error('登录账号/邮箱不能为空');
+    if (!password || String(password).length < 6) {
+      throw new Error('密码长度至少为 6 位');
+    }
+    const cleanRole = role === 'admin' ? 'admin' : 'sales';
+    const existing = this.db
+      .prepare('SELECT id FROM users WHERE LOWER(email) = ?')
+      .get(cleanEmail);
+    if (existing) throw new Error('该登录账号已存在');
+
+    const info = this.db
+      .prepare('INSERT INTO users (email, name, role, password_hash, active) VALUES (?, ?, ?, ?, 1)')
+      .run(cleanEmail, String(name || '').trim() || cleanEmail.split('@')[0], cleanRole, hashPassword(password));
+    return this.getUser(info.lastInsertRowid);
+  }
+
+  updateUser(id, { email, name, role, active, password } = {}, actorUserId = null) {
+    const existing = this.db.prepare('SELECT * FROM users WHERE id = ?').get(Number(id));
+    if (!existing) return null;
+
+    const updates = [];
+    const values = [];
+
+    if (email !== undefined) {
+      const cleanEmail = String(email).trim().toLowerCase();
+      if (!cleanEmail) throw new Error('登录账号不能为空');
+      const dup = this.db
+        .prepare('SELECT id FROM users WHERE LOWER(email) = ? AND id != ?')
+        .get(cleanEmail, existing.id);
+      if (dup) throw new Error('该登录账号已被占用');
+      updates.push('email = ?');
+      values.push(cleanEmail);
+    }
+    if (name !== undefined) {
+      updates.push('name = ?');
+      values.push(String(name).trim());
+    }
+    if (role !== undefined) {
+      const cleanRole = role === 'admin' ? 'admin' : 'sales';
+      if (existing.role === 'admin' && cleanRole !== 'admin') {
+        const otherAdmins = this.db
+          .prepare("SELECT COUNT(*) AS cnt FROM users WHERE role = 'admin' AND active = 1 AND id != ?")
+          .get(existing.id).cnt;
+        if (otherAdmins === 0) throw new Error('至少需要保留一位启用状态的管理员');
+      }
+      updates.push('role = ?');
+      values.push(cleanRole);
+    }
+    if (active !== undefined) {
+      const activeNum = active ? 1 : 0;
+      if (actorUserId && Number(actorUserId) === existing.id && activeNum === 0) {
+        throw new Error('不能停用当前登录的管理员账号');
+      }
+      if (existing.role === 'admin' && activeNum === 0) {
+        const otherAdmins = this.db
+          .prepare("SELECT COUNT(*) AS cnt FROM users WHERE role = 'admin' AND active = 1 AND id != ?")
+          .get(existing.id).cnt;
+        if (otherAdmins === 0) throw new Error('至少需要保留一位启用状态的管理员');
+      }
+      updates.push('active = ?');
+      values.push(activeNum);
+      if (activeNum === 0) {
+        this.db.prepare('DELETE FROM sessions WHERE user_id = ?').run(existing.id);
+      }
+    }
+    if (password !== undefined && String(password).length > 0) {
+      if (String(password).length < 6) {
+        throw new Error('新密码长度至少为 6 位');
+      }
+      updates.push('password_hash = ?');
+      values.push(hashPassword(password));
+      this.db.prepare('DELETE FROM sessions WHERE user_id = ?').run(existing.id);
+    }
+
+    if (updates.length) {
+      updates.push("updated_at = datetime('now', 'localtime')");
+      values.push(existing.id);
+      this.db.prepare(`UPDATE users SET ${updates.join(', ')} WHERE id = ?`).run(...values);
+    }
+
+    return this.getUser(existing.id);
+  }
+
+  deleteUser(id, actorUserId = null) {
+    const existing = this.db.prepare('SELECT * FROM users WHERE id = ?').get(Number(id));
+    if (!existing) return false;
+    if (actorUserId && Number(actorUserId) === existing.id) {
+      throw new Error('不能删除当前正在登录的账号');
+    }
+    if (existing.role === 'admin') {
+      const otherAdmins = this.db
+        .prepare("SELECT COUNT(*) AS cnt FROM users WHERE role = 'admin' AND active = 1 AND id != ?")
+        .get(existing.id).cnt;
+      if (otherAdmins === 0) throw new Error('至少需要保留一位管理员账号');
+    }
+    this.db.prepare('DELETE FROM users WHERE id = ?').run(existing.id);
+    return true;
+  }
+
+  changeOwnPassword(userId, oldPassword, newPassword) {
+    const row = this.db.prepare('SELECT * FROM users WHERE id = ?').get(Number(userId));
+    if (!row) throw new Error('用户不存在');
+    if (!verifyPassword(oldPassword, row.password_hash)) {
+      throw new Error('原密码不正确');
+    }
+    if (!newPassword || String(newPassword).length < 6) {
+      throw new Error('新密码长度至少为 6 位');
+    }
+    this.db
+      .prepare("UPDATE users SET password_hash = ?, updated_at = datetime('now', 'localtime') WHERE id = ?")
+      .run(hashPassword(newPassword), row.id);
+    return true;
   }
 }

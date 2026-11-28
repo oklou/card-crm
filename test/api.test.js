@@ -7,12 +7,12 @@ import { execFileSync } from 'node:child_process';
 import ExcelJS from 'exceljs';
 import { createApp } from '../src/server.js';
 
-test('HTTP API end-to-end: meta, scan upload, customer CRUD, and Excel export', async () => {
+test('HTTP API end-to-end: auth, user roles, meta, scan upload, customer CRUD, and Excel export', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cardcrm-api-'));
   const dataDir = path.join(tmpDir, 'data');
   const uploadsDir = path.join(tmpDir, 'uploads');
 
-  const { app, store } = createApp({ dataDir, uploadsDir });
+  const { app, store } = createApp({ dataDir, uploadsDir, seedDefaults: false });
   const server = await new Promise((resolve) => {
     const s = app.listen(0, '127.0.0.1', () => resolve(s));
   });
@@ -21,16 +21,74 @@ test('HTTP API end-to-end: meta, scan upload, customer CRUD, and Excel export', 
     const port = server.address().port;
     const baseUrl = `http://127.0.0.1:${port}`;
 
-    // 1. Meta & HTML
-    const metaResp = await fetch(`${baseUrl}/api/meta`);
-    assert.equal(metaResp.status, 200);
-    const meta = await metaResp.json();
-    assert.equal(meta.visionReady, true);
+    // 0. Unauthenticated requests are blocked (401), HTML shell loads
+    const unauthResp = await fetch(`${baseUrl}/api/meta`);
+    assert.equal(unauthResp.status, 401);
 
     const htmlResp = await fetch(`${baseUrl}/`);
     assert.equal(htmlResp.status, 200);
     const html = await htmlResp.text();
     assert.match(html, /CardCRM/);
+
+    // Wrong password rejected
+    const badLogin = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'kanranhu@zep-tech.net', password: 'wrong' }),
+    });
+    assert.equal(badLogin.status, 401);
+
+    // Default admin login succeeds and returns session cookie
+    const loginResp = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'kanranhu@zep-tech.net', password: '62790100' }),
+    });
+    assert.equal(loginResp.status, 200);
+    const loginData = await loginResp.json();
+    assert.equal(loginData.user.role, 'admin');
+    const setCookie = loginResp.headers.get('set-cookie');
+    assert.ok(setCookie);
+    const adminCookie = setCookie.split(';')[0];
+
+    // Admin creates a sales account
+    const createSalesResp = await fetch(`${baseUrl}/api/users`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({
+        email: 'sales1@zep-tech.net',
+        name: '销售员小王',
+        password: 'sales123',
+        role: 'sales',
+      }),
+    });
+    assert.equal(createSalesResp.status, 201);
+
+    // Sales account logs in and cannot access admin-only routes (403)
+    const salesLoginResp = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'sales1@zep-tech.net', password: 'sales123' }),
+    });
+    assert.equal(salesLoginResp.status, 200);
+    const salesCookie = salesLoginResp.headers.get('set-cookie').split(';')[0];
+    const salesAdminAttempt = await fetch(`${baseUrl}/api/users`, {
+      headers: { Cookie: salesCookie },
+    });
+    assert.equal(salesAdminAttempt.status, 403);
+    const salesSettingsAttempt = await fetch(`${baseUrl}/api/settings`, {
+      headers: { Cookie: salesCookie },
+    });
+    assert.equal(salesSettingsAttempt.status, 403);
+
+    // 1. Meta with admin cookie
+    const metaResp = await fetch(`${baseUrl}/api/meta`, {
+      headers: { Cookie: adminCookie },
+    });
+    assert.equal(metaResp.status, 200);
+    const meta = await metaResp.json();
+    assert.equal(meta.visionReady, true);
+    assert.equal(meta.user.email, 'kanranhu@zep-tech.net');
 
     // 2. Render a Chinese+English business card image and POST to /api/scan
     const imgPath = path.join(tmpDir, 'card.png');
@@ -70,16 +128,23 @@ if let tiff = image.tiffRepresentation,
     fd.append('image', new Blob([fs.readFileSync(imgPath)], { type: 'image/png' }), 'card.png');
     fd.append('autoSave', 'true');
 
-    const scanResp = await fetch(`${baseUrl}/api/scan`, { method: 'POST', body: fd });
+    const scanResp = await fetch(`${baseUrl}/api/scan`, {
+      method: 'POST',
+      headers: { Cookie: salesCookie },
+      body: fd,
+    });
     assert.equal(scanResp.status, 200);
     const scanData = await scanResp.json();
     assert.equal(scanData.saved, true);
     assert.equal(scanData.ocr_engine, 'macos-vision');
     assert.equal(scanData.extracted.email, 'haochen@nebula.cn');
     assert.equal(scanData.extracted.telegram_username, 'chenhao_tg');
+    assert.equal(scanData.extracted.created_by, '销售员小王');
 
     // 3. List & search customers + update with manual categories -> auto-added to dropdowns
-    const listResp = await fetch(`${baseUrl}/api/customers?q=nebula`);
+    const listResp = await fetch(`${baseUrl}/api/customers?q=nebula`, {
+      headers: { Cookie: adminCookie },
+    });
     assert.equal(listResp.status, 200);
     const listData = await listResp.json();
     assert.equal(listData.items.length, 1);
@@ -87,7 +152,7 @@ if let tiff = image.tiffRepresentation,
     const custId = listData.items[0].id;
     const updResp = await fetch(`${baseUrl}/api/customers/${custId}`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
       body: JSON.stringify({
         needed_product: 'IPS GAS, IPS 316L',
         contact_type: '核心代理商',
@@ -103,19 +168,22 @@ if let tiff = image.tiffRepresentation,
     const prodCatId = updData.categories.product[0].id;
     const renameResp = await fetch(`${baseUrl}/api/categories/${prodCatId}`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
       body: JSON.stringify({ name: 'IPS GAS V2' }),
     });
     assert.equal(renameResp.status, 200);
 
     const filteredResp = await fetch(
-      `${baseUrl}/api/customers?needed_product=${encodeURIComponent('IPS GAS V2')}&contact_type=${encodeURIComponent('核心代理商')}`
+      `${baseUrl}/api/customers?needed_product=${encodeURIComponent('IPS GAS V2')}&contact_type=${encodeURIComponent('核心代理商')}`,
+      { headers: { Cookie: salesCookie } }
     );
     const filteredData = await filteredResp.json();
     assert.equal(filteredData.items.length, 1);
 
     // 4. Export Excel (.xlsx)
-    const excelResp = await fetch(`${baseUrl}/api/export/excel`);
+    const excelResp = await fetch(`${baseUrl}/api/export/excel`, {
+      headers: { Cookie: salesCookie },
+    });
     assert.equal(excelResp.status, 200);
     assert.match(
       excelResp.headers.get('content-type'),
@@ -129,6 +197,7 @@ if let tiff = image.tiffRepresentation,
     assert.equal(sheet.getCell('F2').value, '核心代理商');
     assert.equal(sheet.getCell('H2').value, 'haochen@nebula.cn');
     assert.equal(sheet.getCell('J2').value, '@chenhao_tg');
+    assert.equal(sheet.getCell('R2').value, '销售员小王');
   } finally {
     await new Promise((resolve) => server.close(resolve));
     store.close();

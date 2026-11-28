@@ -27,6 +27,7 @@ export async function generateCustomersExcel(customers, messages = []) {
     { header: '备注', key: 'notes', width: 30 },
     { header: '来源', key: 'source', width: 12 },
     { header: '名片图片', key: 'image_path', width: 28 },
+    { header: '录入人', key: 'created_by', width: 18 },
     { header: '创建时间', key: 'created_at', width: 20 },
     { header: '更新时间', key: 'updated_at', width: 20 },
   ];
@@ -65,6 +66,7 @@ export async function generateCustomersExcel(customers, messages = []) {
       notes: c.notes || '',
       source: c.source || '',
       image_path: c.image_path || '',
+      created_by: c.created_by || '',
       created_at: c.created_at || '',
       updated_at: c.updated_at || '',
     });
@@ -83,7 +85,7 @@ export async function generateCustomersExcel(customers, messages = []) {
 
   sheet.autoFilter = {
     from: 'A1',
-    to: `S${Math.max(customers.length + 1, 1)}`,
+    to: `T${Math.max(customers.length + 1, 1)}`,
   };
 
   if (messages && messages.length > 0) {

@@ -5,23 +5,58 @@ import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
 
+export async function runTesseractOCR(imagePath) {
+  const langs = ['chi_sim+chi_tra+eng', 'chi_sim+eng', 'eng'];
+  let lastErr = null;
+  for (const lang of langs) {
+    try {
+      const { stdout } = await execFileAsync(
+        'tesseract',
+        [imagePath, 'stdout', '-l', lang, '--psm', '6'],
+        { timeout: 25000, maxBuffer: 4 * 1024 * 1024 }
+      );
+      const text = (stdout || '').trim();
+      const lines = text
+        .split(/\r?\n/)
+        .map((t) => t.trim())
+        .filter(Boolean)
+        .map((t) => ({ text: t, confidence: 0.8 }));
+      return { text, lines, engine: `tesseract(${lang})` };
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr || new Error('Tesseract OCR failed');
+}
+
 export async function runVisionOCR(imagePath, visionBinaryPath) {
-  if (!fs.existsSync(visionBinaryPath)) {
-    return { text: '', lines: [], engine: 'none', warning: 'Vision OCR binary not found' };
+  if (process.platform === 'darwin' && fs.existsSync(visionBinaryPath)) {
+    const { stdout } = await execFileAsync(visionBinaryPath, [imagePath], {
+      timeout: 25000,
+      maxBuffer: 4 * 1024 * 1024,
+    });
+    const parsed = JSON.parse(stdout.trim());
+    if (parsed.error) {
+      throw new Error(parsed.error);
+    }
+    return {
+      text: parsed.text || '',
+      lines: Array.isArray(parsed.lines) ? parsed.lines : [],
+      engine: 'macos-vision',
+    };
   }
-  const { stdout } = await execFileAsync(visionBinaryPath, [imagePath], {
-    timeout: 25000,
-    maxBuffer: 4 * 1024 * 1024,
-  });
-  const parsed = JSON.parse(stdout.trim());
-  if (parsed.error) {
-    throw new Error(parsed.error);
+
+  // Linux / Debian fallback: Tesseract OCR
+  try {
+    return await runTesseractOCR(imagePath);
+  } catch (err) {
+    return {
+      text: '',
+      lines: [],
+      engine: 'none',
+      warning: `未检测到本地 OCR 引擎 (${err.message})，可在设置中配置 AI 视觉增强`,
+    };
   }
-  return {
-    text: parsed.text || '',
-    lines: Array.isArray(parsed.lines) ? parsed.lines : [],
-    engine: 'macos-vision',
-  };
 }
 
 const COMPANY_PATTERN =

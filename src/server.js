@@ -25,11 +25,15 @@ export function createApp({
   uploadsDir = path.join(ROOT_DIR, 'uploads'),
   publicDir = PUBLIC_DIR,
   visionBin = VISION_BIN,
+  seedDefaults = true,
 } = {}) {
   fs.mkdirSync(dataDir, { recursive: true });
   fs.mkdirSync(uploadsDir, { recursive: true });
 
   const store = initDatabase(path.join(dataDir, 'crm.db'));
+  if (seedDefaults) {
+    store.seedDefaultCategories();
+  }
 
   function getEffectiveSettings() {
     const dbSettings = store.getSettings();
@@ -72,11 +76,128 @@ export function createApp({
 
   const app = express();
   app.use(express.json({ limit: '10mb' }));
-  app.use('/uploads', express.static(uploadsDir));
   app.use(express.static(publicDir));
 
+  function parseCookies(cookieHeader = '') {
+    const out = {};
+    for (const part of String(cookieHeader).split(';')) {
+      const idx = part.indexOf('=');
+      if (idx === -1) continue;
+      const k = part.slice(0, idx).trim();
+      const v = part.slice(idx + 1).trim();
+      if (k) out[k] = decodeURIComponent(v);
+    }
+    return out;
+  }
+
+  function getSessionToken(req) {
+    const cookies = parseCookies(req.headers.cookie || '');
+    if (cookies.cardcrm_session) return cookies.cardcrm_session;
+    const auth = req.headers.authorization || '';
+    if (auth.startsWith('Bearer ')) return auth.slice(7).trim();
+    return '';
+  }
+
+  function requireAuth(req, res, next) {
+    const token = getSessionToken(req);
+    const user = store.getSessionUser(token);
+    if (!user) {
+      return res.status(401).json({ error: '请先登录' });
+    }
+    req.user = user;
+    req.sessionToken = token;
+    next();
+  }
+
+  function requireAdmin(req, res, next) {
+    if (req.user?.role !== 'admin') {
+      return res.status(403).json({ error: '仅管理员可执行此操作' });
+    }
+    next();
+  }
+
+  // Auth endpoints
+  app.post('/api/auth/login', (req, res) => {
+    try {
+      const { email, password } = req.body || {};
+      const user = store.authenticateUser(email, password);
+      if (!user) {
+        return res.status(401).json({ error: '账号或密码错误' });
+      }
+      const token = store.createSession(user.id, 30);
+      res.setHeader(
+        'Set-Cookie',
+        `cardcrm_session=${encodeURIComponent(token)}; HttpOnly; Path=/; SameSite=Lax; Max-Age=2592000`
+      );
+      res.json({ user });
+    } catch (err) {
+      res.status(403).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/auth/logout', (req, res) => {
+    const token = getSessionToken(req);
+    if (token) store.deleteSession(token);
+    res.setHeader('Set-Cookie', 'cardcrm_session=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0');
+    res.json({ ok: true });
+  });
+
+  app.get('/api/auth/me', (req, res) => {
+    const token = getSessionToken(req);
+    const user = store.getSessionUser(token);
+    if (!user) return res.status(401).json({ error: '未登录' });
+    res.json({ user });
+  });
+
+  app.put('/api/auth/password', requireAuth, (req, res) => {
+    try {
+      const { oldPassword, newPassword } = req.body || {};
+      store.changeOwnPassword(req.user.id, oldPassword, newPassword);
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  // Protect uploaded business card images behind login
+  app.use('/uploads', requireAuth, express.static(uploadsDir));
+
+  // Admin: User / Account management
+  app.get('/api/users', requireAuth, requireAdmin, (_req, res) => {
+    res.json({ users: store.listUsers() });
+  });
+
+  app.post('/api/users', requireAuth, requireAdmin, (req, res) => {
+    try {
+      const user = store.createUser(req.body || {});
+      res.status(201).json({ user, users: store.listUsers() });
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  app.put('/api/users/:id', requireAuth, requireAdmin, (req, res) => {
+    try {
+      const user = store.updateUser(req.params.id, req.body || {}, req.user.id);
+      if (!user) return res.status(404).json({ error: '账号不存在' });
+      res.json({ user, users: store.listUsers() });
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  app.delete('/api/users/:id', requireAuth, requireAdmin, (req, res) => {
+    try {
+      const ok = store.deleteUser(req.params.id, req.user.id);
+      if (!ok) return res.status(404).json({ error: '账号不存在' });
+      res.json({ ok: true, users: store.listUsers() });
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
   // Real-time event stream for Telegram updates
-  app.get('/api/events', (req, res) => {
+  app.get('/api/events', requireAuth, (req, res) => {
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
@@ -86,7 +207,7 @@ export function createApp({
   });
 
   // Stats & network info (for mobile browser QR / LAN link)
-  app.get('/api/meta', (req, res) => {
+  app.get('/api/meta', requireAuth, (req, res) => {
     const port = req.socket.localPort || Number(process.env.PORT) || 3000;
     const interfaces = os.networkInterfaces();
     const lanUrls = [];
@@ -98,16 +219,17 @@ export function createApp({
       }
     }
     res.json({
+      user: req.user,
       stats: store.getStats(),
       categories: store.listCategoryOptions(),
       telegram: telegramService.getStatus(),
       lanUrls,
-      visionReady: fs.existsSync(visionBin),
+      visionReady: process.platform === 'darwin' ? fs.existsSync(visionBin) : true,
     });
   });
 
   // Scan business card or photo -> OCR & extract fields (optionally autoSave)
-  app.post('/api/scan', upload.single('image'), async (req, res) => {
+  app.post('/api/scan', requireAuth, upload.single('image'), async (req, res) => {
     try {
       if (!req.file) {
         return res.status(400).json({ error: '请上传或拍摄名片/照片' });
@@ -126,6 +248,7 @@ export function createApp({
           ...extracted,
           image_path: publicPath,
           source: 'web',
+          created_by: req.user.name || req.user.email,
         });
         return res.json({
           extracted: created,
@@ -155,17 +278,17 @@ export function createApp({
   });
 
   // Parse pasted raw text (optional helper)
-  app.post('/api/parse-text', (req, res) => {
+  app.post('/api/parse-text', requireAuth, (req, res) => {
     const text = req.body?.text || '';
     res.json({ extracted: parseBusinessCardText(text) });
   });
 
   // Categories CRUD (needed_product & contact_type)
-  app.get('/api/categories', (_req, res) => {
+  app.get('/api/categories', requireAuth, (_req, res) => {
     res.json(store.listCategoryOptions());
   });
 
-  app.post('/api/categories', (req, res) => {
+  app.post('/api/categories', requireAuth, requireAdmin, (req, res) => {
     try {
       const { category, name } = req.body || {};
       const item = store.addCategoryOption(category, name);
@@ -175,7 +298,7 @@ export function createApp({
     }
   });
 
-  app.put('/api/categories/:id', (req, res) => {
+  app.put('/api/categories/:id', requireAuth, requireAdmin, (req, res) => {
     try {
       const item = store.updateCategoryOption(req.params.id, req.body?.name);
       if (!item) return res.status(404).json({ error: '分类不存在' });
@@ -185,14 +308,14 @@ export function createApp({
     }
   });
 
-  app.delete('/api/categories/:id', (req, res) => {
+  app.delete('/api/categories/:id', requireAuth, requireAdmin, (req, res) => {
     const ok = store.deleteCategoryOption(req.params.id);
     if (!ok) return res.status(404).json({ error: '分类不存在' });
     res.json({ ok: true, categories: store.listCategoryOptions() });
   });
 
   // Customers CRUD
-  app.get('/api/customers', (req, res) => {
+  app.get('/api/customers', requireAuth, (req, res) => {
     const {
       q = '',
       tag = '',
@@ -209,36 +332,38 @@ export function createApp({
     });
   });
 
-  app.get('/api/customers/:id', (req, res) => {
+  app.get('/api/customers/:id', requireAuth, (req, res) => {
     const item = store.getCustomer(req.params.id);
     if (!item) return res.status(404).json({ error: '客户不存在' });
     const messages = store.listMessages({ customerId: item.id, limit: 100 });
     res.json({ item, messages });
   });
 
-  app.post('/api/customers', (req, res) => {
+  app.post('/api/customers', requireAuth, (req, res) => {
     try {
-      const created = store.createCustomer(req.body);
+      const payload = { ...(req.body || {}) };
+      if (!payload.created_by) payload.created_by = req.user.name || req.user.email;
+      const created = store.createCustomer(payload);
       res.status(201).json({ item: created, categories: store.listCategoryOptions() });
     } catch (err) {
       res.status(400).json({ error: err.message });
     }
   });
 
-  app.put('/api/customers/:id', (req, res) => {
+  app.put('/api/customers/:id', requireAuth, (req, res) => {
     const updated = store.updateCustomer(req.params.id, req.body);
     if (!updated) return res.status(404).json({ error: '客户不存在' });
     res.json({ item: updated, categories: store.listCategoryOptions() });
   });
 
-  app.delete('/api/customers/:id', (req, res) => {
+  app.delete('/api/customers/:id', requireAuth, (req, res) => {
     const deleted = store.deleteCustomer(req.params.id);
     if (!deleted) return res.status(404).json({ error: '客户不存在' });
     res.json({ ok: true });
   });
 
   // Excel Export (.xlsx)
-  app.get('/api/export/excel', async (req, res) => {
+  app.get('/api/export/excel', requireAuth, async (req, res) => {
     try {
       const { q = '', tag = '', needed_product = '', contact_type = '' } = req.query;
       const customers = store.listCustomers({ q, tag, needed_product, contact_type, limit: 10000 });
@@ -257,11 +382,11 @@ export function createApp({
   });
 
   // Telegram endpoints
-  app.get('/api/telegram/status', (_req, res) => {
+  app.get('/api/telegram/status', requireAuth, (_req, res) => {
     res.json(telegramService.getStatus());
   });
 
-  app.post('/api/telegram/start', async (_req, res) => {
+  app.post('/api/telegram/start', requireAuth, requireAdmin, async (_req, res) => {
     try {
       const status = await telegramService.start();
       res.json(status);
@@ -270,21 +395,21 @@ export function createApp({
     }
   });
 
-  app.post('/api/telegram/stop', async (_req, res) => {
+  app.post('/api/telegram/stop', requireAuth, requireAdmin, async (_req, res) => {
     await telegramService.stop();
     res.json(telegramService.getStatus());
   });
 
-  app.get('/api/telegram/threads', (_req, res) => {
+  app.get('/api/telegram/threads', requireAuth, (_req, res) => {
     res.json({ threads: store.listChatThreads() });
   });
 
-  app.get('/api/telegram/messages', (req, res) => {
+  app.get('/api/telegram/messages', requireAuth, (req, res) => {
     const { customerId = null, chatId = null, limit = 100 } = req.query;
     res.json({ messages: store.listMessages({ customerId, chatId, limit }) });
   });
 
-  app.post('/api/telegram/send', async (req, res) => {
+  app.post('/api/telegram/send', requireAuth, async (req, res) => {
     try {
       const { chatId, customerId, text } = req.body || {};
       if (!text || !String(text).trim()) {
@@ -311,7 +436,7 @@ export function createApp({
     }
   });
 
-  app.post('/api/telegram/share-card', async (req, res) => {
+  app.post('/api/telegram/share-card', requireAuth, async (req, res) => {
     try {
       const { customerId, chatId } = req.body || {};
       const customer = store.getCustomer(customerId);
@@ -327,8 +452,8 @@ export function createApp({
     }
   });
 
-  // Settings
-  app.get('/api/settings', (_req, res) => {
+  // Settings (Admin only)
+  app.get('/api/settings', requireAuth, requireAdmin, (_req, res) => {
     const s = getEffectiveSettings();
     res.json({
       telegram_bot_token: s.telegram_bot_token ? maskSecret(s.telegram_bot_token) : '',
@@ -342,7 +467,7 @@ export function createApp({
     });
   });
 
-  app.put('/api/settings', async (req, res) => {
+  app.put('/api/settings', requireAuth, requireAdmin, async (req, res) => {
     try {
       const body = req.body || {};
       const toSave = {};
