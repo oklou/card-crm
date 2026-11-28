@@ -1,0 +1,20 @@
+{
+  "name": "card-crm",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Business Card & Photo OCR Customer CRM with Telegram Bot & Excel Export",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "build:ocr": "swiftc -O bin/vision_ocr.swift -o bin/vision_ocr",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "better-sqlite3": "^11.0.0",
+    "dotenv": "^16.4.5",
+    "exceljs": "^4.4.0",
+    "express": "^4.21.0",
+    "multer": "^1.4.5-lts.1"
+  }
+}

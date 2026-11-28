@@ -1,0 +1,9 @@
+{
+  "name": "CardCRM 名片客户管家",
+  "short_name": "CardCRM",
+  "description": "扫描名片与照片建立客户数据库，支持 Telegram 交流与 Excel 导出",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#2563eb"
+}

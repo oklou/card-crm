@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#2563eb" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <title>CardCRM · 名片扫描客户数据库</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Desktop Sidebar -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-icon">📇</div>
+        <div>
+          <div class="brand-name">CardCRM</div>
+          <div class="brand-sub">智能名片客户库</div>
+        </div>
+      </div>
+
+      <nav class="side-nav">
+        <button class="nav-item active" data-tab="scan">
+          <span>📸</span><span>扫描录入</span>
+        </button>
+        <button class="nav-item" data-tab="customers">
+          <span>👥</span><span>客户数据库</span>
+          <span class="badge" id="nav-cust-count">0</span>
+        </button>
+        <button class="nav-item" data-tab="telegram">
+          <span>✈️</span><span>Telegram 交流</span>
+          <span class="status-dot" id="nav-tg-dot"></span>
+        </button>
+        <button class="nav-item" data-tab="settings">
+          <span>⚙️</span><span>设置与导出</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button class="btn btn-success btn-block" id="sidebar-export-btn">
+          📥 导出 Excel (.xlsx)
+        </button>
+        <div class="mini-stats" id="sidebar-stats">
+          <div>今日新增：<strong id="stat-today">0</strong></div>
+          <div>TG 已关联：<strong id="stat-tg">0</strong></div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Content -->
+    <div class="main-wrap">
+      <!-- Mobile Top Bar -->
+      <header class="mobile-header">
+        <div class="mobile-brand">
+          <span>📇</span>
+          <span class="mobile-title" id="mobile-header-title">扫描录入</span>
+        </div>
+        <div class="mobile-header-actions">
+          <span class="tg-pill" id="header-tg-pill">TG 未连接</span>
+          <button class="btn btn-sm btn-success" id="mobile-export-btn">导出 Excel</button>
+        </div>
+      </header>
+
+      <main class="content">
+        <!-- TAB 1: SCAN -->
+        <section class="tab-panel active" id="tab-scan">
+          <div class="page-head">
+            <div>
+              <h1>扫描名片 / 照片</h1>
+              <p class="muted">支持手机直接拍照、相册多选或实时取景，自动提取姓名、公司、电话、邮箱、微信、Telegram 等信息</p>
+            </div>
+          </div>
+
+          <div class="scan-grid">
+            <div class="card scan-dropzone" id="scan-dropzone">
+              <div class="scan-actions">
+                <label class="scan-btn primary">
+                  <span class="scan-btn-icon">📷</span>
+                  <span>拍照扫描名片</span>
+                  <small>调用手机后置摄像头</small>
+                  <input type="file" id="camera-input" accept="image/*" capture="environment" hidden />
+                </label>
+
+                <label class="scan-btn secondary">
+                  <span class="scan-btn-icon">🖼️</span>
+                  <span>从相册/文件选择</span>
+                  <small>支持多张名片或照片</small>
+                  <input type="file" id="gallery-input" accept="image/*" multiple hidden />
+                </label>
+
+                <button type="button" class="scan-btn outline" id="live-camera-btn">
+                  <span class="scan-btn-icon">🎥</span>
+                  <span>实时摄像头取景</span>
+                  <small>浏览器内直接拍照</small>
+                </button>
+              </div>
+              <p class="drop-hint">电脑端也可直接将名片/截图拖入此处，或按 Ctrl/Cmd+V 粘贴截图</p>
+            </div>
+
+            <!-- Batch Queue Bar -->
+            <div class="card batch-bar hidden" id="batch-bar">
+              <div class="batch-head">
+                <strong id="batch-title">批量处理队列</strong>
+                <button class="btn btn-sm btn-primary" id="batch-save-all-btn">全部一键保存</button>
+              </div>
+              <div class="batch-thumbs" id="batch-thumbs"></div>
+            </div>
+
+            <!-- OCR Preview & Edit Form -->
+            <div class="card scan-result hidden" id="scan-result-card">
+              <div class="scan-result-layout">
+                <div class="scan-preview-col">
+                  <div class="preview-header">
+                    <span>图片预览</span>
+                    <span class="engine-badge" id="ocr-engine-badge">OCR</span>
+                  </div>
+                  <img id="scan-preview-img" src="" alt="名片预览" class="preview-img" />
+                  <details class="ocr-raw-box">
+                    <summary>查看识别原始文字</summary>
+                    <pre id="scan-raw-text"></pre>
+                  </details>
+                </div>
+
+                <form id="scan-form" class="scan-form-col">
+                  <div class="duplicate-alert hidden" id="duplicate-alert"></div>
+                  <div class="form-grid">
+                    <label>姓名 *
+                      <input type="text" name="name" placeholder="例如：张伟" />
+                    </label>
+                    <label>公司
+                      <input type="text" name="company" placeholder="公司/机构名称" />
+                    </label>
+                    <label>职位
+                      <input type="text" name="title" placeholder="例如：销售总监" />
+                    </label>
+                    <div class="field-group full">
+                      <div class="label-row">
+                        <span>客户需求的产品（可多选）<span class="multi-count-badge" data-count-for="needed_product"></span></span>
+                        <button type="button" class="link-btn open-cat-mgr">管理分类</button>
+                      </div>
+                      <div class="multi-select-box" data-target="needed_product" data-category="product">
+                        <div class="multi-chips"></div>
+                        <div class="multi-add-row">
+                          <input type="text" class="multi-custom-input" placeholder="手动输入新产品种类并点添加（自动加入选项）" />
+                          <button type="button" class="btn btn-sm btn-outline multi-add-btn">+ 添加</button>
+                        </div>
+                        <input type="hidden" name="needed_product" />
+                      </div>
+                    </div>
+                    <div class="field-group">
+                      <div class="label-row">
+                        <label for="scan-contact-type">联系人类型</label>
+                        <button type="button" class="link-btn open-cat-mgr">管理分类</button>
+                      </div>
+                      <div class="combo-field">
+                        <select id="scan-contact-type" class="combo-select" data-target="contact_type" data-category="contact_type"></select>
+                        <input type="text" name="contact_type" class="combo-input hidden" placeholder="手动输入联系人类型（保存后自动加入下拉）" />
+                      </div>
+                    </div>
+                    <label>电话
+                      <input type="text" name="phone" placeholder="手机或座机" />
+                    </label>
+                    <label>邮箱
+                      <input type="email" name="email" placeholder="name@company.com" />
+                    </label>
+                    <label>微信
+                      <input type="text" name="wechat" placeholder="微信号" />
+                    </label>
+                    <label>Telegram 用户名
+                      <input type="text" name="telegram_username" placeholder="不含 @，例如 alice_tg" />
+                    </label>
+                    <label>网站
+                      <input type="text" name="website" placeholder="https://..." />
+                    </label>
+                    <label class="full">地址
+                      <input type="text" name="address" placeholder="办公/联系地址" />
+                    </label>
+                    <label>标签 (逗号分隔)
+                      <input type="text" name="tags" placeholder="VIP, 展会客户, 合作方" />
+                    </label>
+                    <label>Telegram Chat ID (可选)
+                      <input type="text" name="telegram_chat_id" placeholder="Bot 对话自动绑定" />
+                    </label>
+                    <label class="full">备注
+                      <textarea name="notes" rows="2" placeholder="跟进记录或补充信息"></textarea>
+                    </label>
+                  </div>
+                  <input type="hidden" name="image_path" />
+                  <input type="hidden" name="raw_ocr_text" />
+
+                  <div class="form-actions">
+                    <button type="button" class="btn btn-outline" id="scan-reset-btn">重新扫描</button>
+                    <button type="submit" class="btn btn-primary">💾 保存到客户库</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 2: CUSTOMERS -->
+        <section class="tab-panel" id="tab-customers">
+          <div class="page-head row-between">
+            <div>
+              <h1>客户数据库</h1>
+              <p class="muted" id="customers-summary">共 0 位客户</p>
+            </div>
+            <div class="head-actions">
+              <button class="btn btn-success" id="cust-export-btn">📥 导出 Excel</button>
+              <button class="btn btn-primary" id="new-customer-btn">+ 手动新建</button>
+            </div>
+          </div>
+
+          <div class="card toolbar">
+            <div class="search-box">
+              <span>🔍</span>
+              <input type="search" id="search-input" placeholder="搜索姓名、公司、需求产品、联系人类型、电话、邮箱、Telegram 或 OCR 原文..." />
+            </div>
+            <div class="filter-row">
+              <select id="filter-product" class="filter-select">
+                <option value="">全部需求产品</option>
+              </select>
+              <select id="filter-contact-type" class="filter-select">
+                <option value="">全部联系人类型</option>
+              </select>
+              <button type="button" class="btn btn-outline btn-sm" id="manage-categories-btn">🏷️ 分类管理</button>
+            </div>
+            <div class="tag-filters" id="tag-filters"></div>
+          </div>
+
+          <div class="customer-list" id="customer-list"></div>
+        </section>
+
+        <!-- TAB 3: TELEGRAM -->
+        <section class="tab-panel" id="tab-telegram">
+          <div class="page-head row-between">
+            <div>
+              <h1>Telegram 消息交流</h1>
+              <p class="muted" id="tg-status-text">检查连接状态中...</p>
+            </div>
+            <div class="head-actions">
+              <button class="btn btn-outline btn-sm" id="tg-refresh-btn">🔄 刷新</button>
+              <button class="btn btn-primary btn-sm" id="tg-new-msg-btn">✉️ 发新消息</button>
+            </div>
+          </div>
+
+          <div class="tg-layout">
+            <div class="card tg-threads" id="tg-threads">
+              <div class="empty-state">暂无 Telegram 对话记录。<br/>配置 Bot Token 后，给 Bot 发消息或名片照片即可在此实时收发。</div>
+            </div>
+
+            <div class="card tg-chat-pane">
+              <div class="tg-chat-header" id="tg-chat-header">
+                <div>
+                  <strong id="tg-active-title">选择一个对话</strong>
+                  <div class="muted small" id="tg-active-sub">或点击右上角「发新消息」直接给 Chat ID 发送</div>
+                </div>
+                <div class="tg-header-btns" id="tg-header-btns"></div>
+              </div>
+              <div class="tg-messages" id="tg-messages">
+                <div class="empty-state">请选择左侧对话查看交流记录</div>
+              </div>
+              <form class="tg-compose" id="tg-compose-form">
+                <input type="text" id="tg-reply-input" placeholder="输入要通过 Telegram 发送的消息..." disabled />
+                <button type="submit" class="btn btn-primary" id="tg-reply-btn" disabled>发送</button>
+              </form>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 4: SETTINGS & EXPORT -->
+        <section class="tab-panel" id="tab-settings">
+          <div class="page-head">
+            <h1>设置与数据导出</h1>
+            <p class="muted">配置 Telegram Bot、AI 识别增强、手机浏览器局域网地址及 Excel 导出</p>
+          </div>
+
+          <div class="settings-grid">
+            <div class="card">
+              <h3>📥 Excel 数据库导出</h3>
+              <p class="muted small">导出为标准 <code>.xlsx</code> 文件，包含「客户信息」和「Telegram 交流记录」两个工作表，支持 Excel / WPS / Numbers 打开。</p>
+              <div class="export-actions">
+                <button class="btn btn-success" id="settings-export-all">导出全部数据 (.xlsx)</button>
+                <button class="btn btn-outline" id="settings-export-filtered">按当前搜索/标签导出 (.xlsx)</button>
+              </div>
+            </div>
+
+            <div class="card">
+              <h3>🏷️ 分类管理（需求产品 / 联系人类型）</h3>
+              <p class="muted small">管理员可手动添加、修改或删除「客户需求的产品」和「联系人类型」下拉选项；在录入客户时手动输入的新分类也会自动加入下拉菜单。</p>
+              <div class="export-actions">
+                <button type="button" class="btn btn-primary open-cat-mgr">打开分类管理器</button>
+              </div>
+            </div>
+
+            <div class="card">
+              <h3>📱 手机浏览器访问</h3>
+              <p class="muted small">确保手机与本机在同一 Wi-Fi 下，用手机浏览器打开下方地址即可直接拍照扫描名片并导出 Excel：</p>
+              <div id="lan-urls-box" class="lan-urls"></div>
+            </div>
+
+            <form class="card" id="settings-form">
+              <h3>🤖 Telegram Bot 连接配置</h3>
+              <p class="muted small">在 Telegram 中找 <strong>@BotFather</strong> 创建机器人获取 Token。连接后：给 Bot 发名片照片会自动识别入库；发送 <code>/export</code> 可直接在 Telegram 里收到 Excel 文件。</p>
+              <div class="form-grid">
+                <label class="full">Bot Token
+                  <input type="password" name="telegram_bot_token" placeholder="例如：123456789:AAH..." autocomplete="off" />
+                </label>
+                <label class="full">默认接收 Chat ID (用于快捷分享名片到您的 Telegram)
+                  <input type="text" name="telegram_default_chat_id" placeholder="向您的 Bot 发送 /start 即可查看您的 Chat ID" />
+                </label>
+              </div>
+
+              <hr class="divider" />
+
+              <h3>🧠 OCR 识别引擎</h3>
+              <p class="muted small">默认已启用本地 <strong>macOS Vision 离线中英文 OCR</strong>（<span id="vision-status-label">检测中</span>）。如需更高精度语义提取，可选配 Gemini 或 OpenAI 兼容视觉模型：</p>
+              <div class="form-grid">
+                <label>AI 增强模式
+                  <select name="ai_provider">
+                    <option value="none">仅使用本地离线 OCR（免费/快速）</option>
+                    <option value="gemini">Google Gemini Vision</option>
+                    <option value="openai">OpenAI / 兼容接口 (GPT-4o-mini 等)</option>
+                  </select>
+                </label>
+                <label>模型名称 (可选)
+                  <input type="text" name="ai_model" placeholder="gemini-2.5-flash / gpt-4o-mini" />
+                </label>
+                <label>API Key
+                  <input type="password" name="ai_api_key" placeholder="留空则不启用 AI" autocomplete="off" />
+                </label>
+                <label>自定义 Base URL (可选)
+                  <input type="text" name="ai_base_url" placeholder="默认官方接口" />
+                </label>
+              </div>
+
+              <div class="form-actions">
+                <button type="button" class="btn btn-outline" id="tg-toggle-btn">启动/重启 Bot</button>
+                <button type="submit" class="btn btn-primary">💾 保存设置</button>
+              </div>
+            </form>
+          </div>
+        </section>
+      </main>
+
+      <!-- Mobile Bottom Navigation -->
+      <nav class="mobile-nav">
+        <button class="m-nav-item active" data-tab="scan">
+          <span>📸</span><span>扫描</span>
+        </button>
+        <button class="m-nav-item" data-tab="customers">
+          <span>👥</span><span>客户</span>
+        </button>
+        <button class="m-nav-item" data-tab="telegram">
+          <span>✈️</span><span>TG消息</span>
+        </button>
+        <button class="m-nav-item" data-tab="settings">
+          <span>⚙️</span><span>设置</span>
+        </button>
+      </nav>
+    </div>
+  </div>
+
+  <!-- Live Camera Modal -->
+  <div class="modal hidden" id="camera-modal">
+    <div class="modal-backdrop" data-close="camera-modal"></div>
+    <div class="modal-card camera-modal-card">
+      <div class="modal-head">
+        <strong>📷 实时拍摄名片</strong>
+        <button class="icon-btn" data-close="camera-modal">✕</button>
+      </div>
+      <div class="camera-view-wrap">
+        <video id="camera-video" autoplay playsinline muted></video>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-outline" data-close="camera-modal">取消</button>
+        <button class="btn btn-primary" id="camera-snap-btn">📸 拍照并识别</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Customer Edit / Detail Modal -->
+  <div class="modal hidden" id="customer-modal">
+    <div class="modal-backdrop" data-close="customer-modal"></div>
+    <div class="modal-card">
+      <div class="modal-head">
+        <strong id="cust-modal-title">客户详情</strong>
+        <button class="icon-btn" data-close="customer-modal">✕</button>
+      </div>
+      <form id="customer-edit-form" class="modal-body">
+        <input type="hidden" name="id" />
+        <div id="cust-modal-image-wrap" class="modal-img-wrap hidden">
+          <img id="cust-modal-img" src="" alt="名片照片" />
+        </div>
+        <div class="form-grid">
+          <label>姓名 * <input type="text" name="name" /></label>
+          <label>公司 <input type="text" name="company" /></label>
+          <label>职位 <input type="text" name="title" /></label>
+          <div class="field-group full">
+            <div class="label-row">
+              <span>客户需求的产品（可多选）<span class="multi-count-badge" data-count-for="needed_product"></span></span>
+              <button type="button" class="link-btn open-cat-mgr">管理分类</button>
+            </div>
+            <div class="multi-select-box" data-target="needed_product" data-category="product">
+              <div class="multi-chips"></div>
+              <div class="multi-add-row">
+                <input type="text" class="multi-custom-input" placeholder="手动输入新产品种类并点添加（自动加入选项）" />
+                <button type="button" class="btn btn-sm btn-outline multi-add-btn">+ 添加</button>
+              </div>
+              <input type="hidden" name="needed_product" />
+            </div>
+          </div>
+          <div class="field-group">
+            <div class="label-row">
+              <label for="edit-contact-type">联系人类型</label>
+              <button type="button" class="link-btn open-cat-mgr">管理分类</button>
+            </div>
+            <div class="combo-field">
+              <select id="edit-contact-type" class="combo-select" data-target="contact_type" data-category="contact_type"></select>
+              <input type="text" name="contact_type" class="combo-input hidden" placeholder="手动输入联系人类型（保存后自动加入下拉）" />
+            </div>
+          </div>
+          <label>电话 <input type="text" name="phone" /></label>
+          <label>邮箱 <input type="email" name="email" /></label>
+          <label>微信 <input type="text" name="wechat" /></label>
+          <label>Telegram 用户名 <input type="text" name="telegram_username" placeholder="不含 @" /></label>
+          <label>Telegram Chat ID <input type="text" name="telegram_chat_id" /></label>
+          <label>网站 <input type="text" name="website" /></label>
+          <label>标签 <input type="text" name="tags" /></label>
+          <label class="full">地址 <input type="text" name="address" /></label>
+          <label class="full">备注 <textarea name="notes" rows="2"></textarea></label>
+        </div>
+
+        <div class="tg-quick-box" id="cust-tg-actions"></div>
+
+        <div class="modal-foot space-between">
+          <button type="button" class="btn btn-danger hidden" id="cust-delete-btn">删除</button>
+          <div class="btn-group">
+            <button type="button" class="btn btn-outline" data-close="customer-modal">关闭</button>
+            <button type="submit" class="btn btn-primary">保存修改</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Send Custom Telegram Message Modal -->
+  <div class="modal hidden" id="tg-send-modal">
+    <div class="modal-backdrop" data-close="tg-send-modal"></div>
+    <div class="modal-card small-modal">
+      <div class="modal-head">
+        <strong>✈️ 发送 Telegram 消息</strong>
+        <button class="icon-btn" data-close="tg-send-modal">✕</button>
+      </div>
+      <form id="tg-send-modal-form" class="modal-body">
+        <label>目标 Chat ID
+          <input type="text" name="chatId" id="tg-modal-chatid" required placeholder="输入 Chat ID（或留空使用默认）" />
+        </label>
+        <label>关联客户 (可选)
+          <select name="customerId" id="tg-modal-customer">
+            <option value="">不关联</option>
+          </select>
+        </label>
+        <label>消息内容
+          <textarea name="text" rows="4" required placeholder="输入发送给客户的消息..."></textarea>
+        </label>
+        <div class="modal-foot">
+          <button type="button" class="btn btn-outline" data-close="tg-send-modal">取消</button>
+          <button type="submit" class="btn btn-primary">发送</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Category Manager Modal -->
+  <div class="modal hidden" id="category-modal">
+    <div class="modal-backdrop" data-close="category-modal"></div>
+    <div class="modal-card">
+      <div class="modal-head">
+        <strong>🏷️ 分类管理（需求产品 / 联系人类型）</strong>
+        <button class="icon-btn" data-close="category-modal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="cat-mgr-grid">
+          <div class="cat-mgr-section">
+            <h4>📦 客户需求的产品</h4>
+            <form class="cat-add-form" data-category="product">
+              <input type="text" placeholder="输入产品种类名称..." required />
+              <button type="submit" class="btn btn-sm btn-primary">添加</button>
+            </form>
+            <div class="cat-mgr-list" id="cat-list-product"></div>
+          </div>
+
+          <div class="cat-mgr-section">
+            <h4>🪪 联系人类型</h4>
+            <form class="cat-add-form" data-category="contact_type">
+              <input type="text" placeholder="输入联系人类型名称..." required />
+              <button type="submit" class="btn btn-sm btn-primary">添加</button>
+            </form>
+            <div class="cat-mgr-list" id="cat-list-contact_type"></div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-outline" data-close="category-modal">完成</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div class="toast-container" id="toast-container"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

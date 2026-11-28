@@ -1,0 +1,251 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import ExcelJS from 'exceljs';
+import { initDatabase } from '../src/db.js';
+import { parseBusinessCardText, extractCustomerFromImage } from '../src/ocr.js';
+import { generateCustomersExcel } from '../src/excel.js';
+
+const ROOT_DIR = path.resolve(import.meta.dirname, '..');
+const VISION_BIN = path.join(ROOT_DIR, 'bin', 'vision_ocr');
+
+test('parseBusinessCardText extracts Chinese and English business card fields', () => {
+  const sample = `
+    上海星河智能科技有限公司
+    张伟
+    联合创始人 & CTO
+    手机: +86 138-0013-8000
+    邮箱: wei.zhang@xinghe-ai.com
+    微信: zhangwei_ai
+    Telegram: @wei_zhang_tg
+    网站: https://www.xinghe-ai.com
+    地址: 上海市浦东新区张江高科技园区科苑路88号
+  `;
+  const parsed = parseBusinessCardText(sample);
+  assert.equal(parsed.name, '张伟');
+  assert.match(parsed.company, /上海星河智能科技有限公司/);
+  assert.match(parsed.title, /CTO/);
+  assert.match(parsed.phone, /138-0013-8000/);
+  assert.equal(parsed.email, 'wei.zhang@xinghe-ai.com');
+  assert.equal(parsed.wechat, 'zhangwei_ai');
+  assert.equal(parsed.telegram_username, 'wei_zhang_tg');
+  assert.equal(parsed.website, 'https://www.xinghe-ai.com');
+  assert.match(parsed.address, /浦东新区/);
+});
+
+test('CRMStore CRUD, duplicate check, and Telegram messages work', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cardcrm-test-'));
+  const store = initDatabase(path.join(tmpDir, 'test.db'));
+
+  const c1 = store.createCustomer({
+    name: 'Alice Chen',
+    company: 'Acme Cloud Ltd.',
+    title: 'VP of Sales',
+    needed_product: 'IPS GAS, IPS 316L',
+    contact_type: '潜在客户',
+    phone: '+1 415 555 0199',
+    email: 'alice@acme.io',
+    telegram_username: '@alice_chen',
+    tags: 'VIP,出海',
+  });
+  assert.ok(c1.id > 0);
+  assert.equal(c1.telegram_username, 'alice_chen');
+  assert.equal(c1.needed_product, 'IPS GAS, IPS 316L');
+  assert.equal(c1.contact_type, '潜在客户');
+
+  // Manually entered multi-select products & contact_type automatically appear in dropdown options
+  const cats = store.listCategoryOptions();
+  assert.equal(cats.product.length, 2);
+  assert.equal(cats.product[0].name, 'IPS GAS');
+  assert.equal(cats.product[1].name, 'IPS 316L');
+  assert.equal(cats.contact_type.length, 1);
+  assert.equal(cats.contact_type[0].name, '潜在客户');
+
+  // Filtering by one product matches multi-select customers without substring false positives
+  store.createCustomer({ name: 'Bob', needed_product: '316L' });
+  assert.equal(store.listCustomers({ needed_product: 'IPS 316L' }).length, 1);
+  assert.equal(store.listCustomers({ needed_product: '316L' }).length, 1);
+
+  // Admin can rename category option and it cascades cleanly inside multi-select strings
+  store.updateCategoryOption(cats.product[0].id, 'IPS GAS PRO');
+  const reloadedC1 = store.getCustomer(c1.id);
+  assert.equal(reloadedC1.needed_product, 'IPS GAS PRO, IPS 316L');
+
+  // Admin can add and delete category options
+  const addedType = store.addCategoryOption('contact_type', '代理商');
+  assert.equal(addedType.name, '代理商');
+  assert.equal(store.listCategoryOptions('contact_type').length, 2);
+  store.deleteCategoryOption(addedType.id);
+  assert.equal(store.listCategoryOptions('contact_type').length, 1);
+
+  const dups = store.findPotentialDuplicates({ phone: '415-555-0199' });
+  assert.equal(dups.length, 1);
+  assert.equal(dups[0].id, c1.id);
+
+  const updated = store.updateCustomer(c1.id, { telegram_chat_id: '987654321' });
+  assert.equal(updated.telegram_chat_id, '987654321');
+
+  const foundByTg = store.findCustomerByTelegram('987654321');
+  assert.equal(foundByTg.id, c1.id);
+
+  store.logMessage({
+    customer_id: c1.id,
+    chat_id: '987654321',
+    username: 'alice_chen',
+    sender_name: 'Alice',
+    direction: 'in',
+    content: 'Hi, nice meeting you!',
+  });
+  store.logMessage({
+    customer_id: c1.id,
+    chat_id: '987654321',
+    username: 'alice_chen',
+    sender_name: 'Bot',
+    direction: 'out',
+    content: 'Hello Alice!',
+  });
+
+  const threads = store.listChatThreads();
+  assert.equal(threads.length, 1);
+  assert.equal(threads[0].message_count, 2);
+
+  const msgs = store.listMessages({ customerId: c1.id });
+  assert.equal(msgs.length, 2);
+
+  store.close();
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+test('initDatabase migrates legacy customers table without needed_product or contact_type', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cardcrm-legacy-'));
+  const dbFile = path.join(tmpDir, 'legacy.db');
+  // Create legacy table directly via initDatabase's dependency better-sqlite3
+  execFileSync('node', [
+    '--input-type=module',
+    '-e',
+    `import Database from 'better-sqlite3';
+     const db = new Database(${JSON.stringify(dbFile)});
+     db.exec("CREATE TABLE customers (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT DEFAULT '', company TEXT DEFAULT '', title TEXT DEFAULT '', phone TEXT DEFAULT '', email TEXT DEFAULT '', wechat TEXT DEFAULT '', telegram_username TEXT DEFAULT '', telegram_chat_id TEXT DEFAULT '', website TEXT DEFAULT '', address TEXT DEFAULT '', tags TEXT DEFAULT '', notes TEXT DEFAULT '', raw_ocr_text TEXT DEFAULT '', image_path TEXT DEFAULT '', source TEXT DEFAULT 'web', created_at TEXT, updated_at TEXT)");
+     db.prepare("INSERT INTO customers (name, company) VALUES ('Old User', 'Old Co')").run();
+     db.close();`,
+  ]);
+  const store = initDatabase(dbFile);
+  const rows = store.listCustomers();
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].name, 'Old User');
+  assert.equal(rows[0].needed_product, '');
+  assert.equal(rows[0].contact_type, '');
+  store.close();
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+test('generateCustomersExcel builds valid xlsx workbook with Customers and Messages sheets', async () => {
+  const customers = [
+    {
+      id: 1,
+      name: '李明',
+      company: '未来科技有限公司',
+      title: '产品总监',
+      needed_product: '工业传感器',
+      contact_type: '渠道伙伴',
+      phone: '13912345678',
+      email: 'liming@future.cn',
+      wechat: 'liming88',
+      telegram_username: 'liming_tg',
+      telegram_chat_id: '112233',
+      website: 'https://future.cn',
+      address: '北京市海淀区中关村大街1号',
+      tags: '重点客户',
+      notes: '意向合作',
+      source: 'web',
+      image_path: '/uploads/demo.jpg',
+      created_at: '2026-11-27 22:00:00',
+      updated_at: '2026-11-27 22:00:00',
+    },
+  ];
+  const messages = [
+    {
+      id: 1,
+      customer_name: '李明',
+      customer_company: '未来科技有限公司',
+      direction: 'in',
+      chat_id: '112233',
+      username: 'liming_tg',
+      sender_name: 'Li Ming',
+      message_type: 'text',
+      content: '请发一下报价单',
+      created_at: '2026-11-27 22:05:00',
+    },
+  ];
+
+  const buffer = await generateCustomersExcel(customers, messages);
+  assert.ok(Buffer.isBuffer(buffer));
+  assert.ok(buffer.length > 1000);
+
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(buffer);
+  assert.equal(wb.worksheets.length, 2);
+  const custSheet = wb.getWorksheet('客户信息 (Customers)');
+  assert.equal(custSheet.getCell('B2').value, '李明');
+  assert.equal(custSheet.getCell('E2').value, '工业传感器');
+  assert.equal(custSheet.getCell('F2').value, '渠道伙伴');
+  assert.equal(custSheet.getCell('J2').value, '@liming_tg');
+});
+
+test('macOS Vision OCR recognizes rendered business card image end-to-end', async () => {
+  assert.ok(fs.existsSync(VISION_BIN), 'vision_ocr binary should exist');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cardcrm-ocr-'));
+  const imgPath = path.join(tmpDir, 'card.png');
+  const swiftGen = path.join(tmpDir, 'gen.swift');
+
+  fs.writeFileSync(
+    swiftGen,
+    `
+import AppKit
+let size = NSSize(width: 900, height: 520)
+let image = NSImage(size: size)
+image.lockFocus()
+NSColor.white.setFill()
+NSRect(origin: .zero, size: size).fill()
+let text = """
+Beijing Horizon Tech Co., Ltd.
+Wang Lei
+Senior Product Manager
+Tel: +86 136 8888 9999
+Email: wanglei@horizontech.cn
+Telegram: @wanglei_bd
+Address: Chaoyang District, Beijing
+"""
+let attrs: [NSAttributedString.Key: Any] = [
+    .font: NSFont.systemFont(ofSize: 28, weight: .medium),
+    .foregroundColor: NSColor.black
+]
+text.draw(in: NSRect(x: 40, y: 40, width: 820, height: 440), withAttributes: attrs)
+image.unlockFocus()
+if let tiff = image.tiffRepresentation,
+   let rep = NSBitmapImageRep(data: tiff),
+   let png = rep.representation(using: .png, properties: [:]) {
+    try png.write(to: URL(fileURLWithPath: "${imgPath}"))
+}
+`
+  );
+
+  execFileSync('swift', [swiftGen]);
+  const extracted = await extractCustomerFromImage({
+    imagePath: imgPath,
+    visionBinaryPath: VISION_BIN,
+    settings: { ai_provider: 'none' },
+  });
+
+  assert.equal(extracted.ocr_engine, 'macos-vision');
+  assert.match(extracted.raw_ocr_text, /Wang Lei/);
+  assert.equal(extracted.email, 'wanglei@horizontech.cn');
+  assert.equal(extracted.telegram_username, 'wanglei_bd');
+  assert.match(extracted.phone, /136\s*8888\s*9999/);
+
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});

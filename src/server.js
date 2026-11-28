@@ -1,0 +1,436 @@
+import 'dotenv/config';
+import express from 'express';
+import multer from 'multer';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { initDatabase } from './db.js';
+import { extractCustomerFromImage, parseBusinessCardText } from './ocr.js';
+import { generateCustomersExcel } from './excel.js';
+import { TelegramService } from './telegram.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT_DIR = path.resolve(__dirname, '..');
+const DATA_DIR = path.join(ROOT_DIR, 'data');
+const UPLOADS_DIR = path.join(ROOT_DIR, 'uploads');
+const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
+const VISION_BIN = path.join(ROOT_DIR, 'bin', 'vision_ocr');
+
+fs.mkdirSync(DATA_DIR, { recursive: true });
+fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+
+export function createApp({
+  dataDir = path.join(ROOT_DIR, 'data'),
+  uploadsDir = path.join(ROOT_DIR, 'uploads'),
+  publicDir = PUBLIC_DIR,
+  visionBin = VISION_BIN,
+} = {}) {
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.mkdirSync(uploadsDir, { recursive: true });
+
+  const store = initDatabase(path.join(dataDir, 'crm.db'));
+
+  function getEffectiveSettings() {
+    const dbSettings = store.getSettings();
+    return {
+      telegram_bot_token: dbSettings.telegram_bot_token ?? process.env.TELEGRAM_BOT_TOKEN ?? '',
+      telegram_default_chat_id: dbSettings.telegram_default_chat_id ?? process.env.TELEGRAM_DEFAULT_CHAT_ID ?? '',
+      ai_provider: dbSettings.ai_provider ?? process.env.AI_PROVIDER ?? 'none',
+      ai_api_key: dbSettings.ai_api_key ?? process.env.AI_API_KEY ?? '',
+      ai_base_url: dbSettings.ai_base_url ?? process.env.AI_BASE_URL ?? '',
+      ai_model: dbSettings.ai_model ?? process.env.AI_MODEL ?? '',
+    };
+  }
+
+  const telegramService = new TelegramService({
+    store,
+    uploadsDir,
+    visionBinaryPath: visionBin,
+    getSettings: getEffectiveSettings,
+  });
+
+  const storage = multer.diskStorage({
+    destination: (_req, _file, cb) => cb(null, uploadsDir),
+    filename: (_req, file, cb) => {
+      const ext = path.extname(file.originalname || '') || '.jpg';
+      cb(null, `card_${Date.now()}_${Math.random().toString(36).slice(2, 7)}${ext}`);
+    },
+  });
+
+  const upload = multer({
+    storage,
+    limits: { fileSize: 20 * 1024 * 1024 },
+    fileFilter: (_req, file, cb) => {
+      if (!file.mimetype || file.mimetype.startsWith('image/')) {
+        cb(null, true);
+      } else {
+        cb(new Error('仅支持上传图片文件'));
+      }
+    },
+  });
+
+  const app = express();
+  app.use(express.json({ limit: '10mb' }));
+  app.use('/uploads', express.static(uploadsDir));
+  app.use(express.static(publicDir));
+
+  // Real-time event stream for Telegram updates
+  app.get('/api/events', (req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+    res.write(`event: connected\ndata: ${JSON.stringify({ ok: true })}\n\n`);
+    telegramService.addSSEClient(res);
+  });
+
+  // Stats & network info (for mobile browser QR / LAN link)
+  app.get('/api/meta', (req, res) => {
+    const port = req.socket.localPort || Number(process.env.PORT) || 3000;
+    const interfaces = os.networkInterfaces();
+    const lanUrls = [];
+    for (const name of Object.keys(interfaces)) {
+      for (const iface of interfaces[name] || []) {
+        if (iface.family === 'IPv4' && !iface.internal) {
+          lanUrls.push(`http://${iface.address}:${port}`);
+        }
+      }
+    }
+    res.json({
+      stats: store.getStats(),
+      categories: store.listCategoryOptions(),
+      telegram: telegramService.getStatus(),
+      lanUrls,
+      visionReady: fs.existsSync(visionBin),
+    });
+  });
+
+  // Scan business card or photo -> OCR & extract fields (optionally autoSave)
+  app.post('/api/scan', upload.single('image'), async (req, res) => {
+    try {
+      if (!req.file) {
+        return res.status(400).json({ error: '请上传或拍摄名片/照片' });
+      }
+      const settings = getEffectiveSettings();
+      const extracted = await extractCustomerFromImage({
+        imagePath: req.file.path,
+        visionBinaryPath: visionBin,
+        settings,
+      });
+      const publicPath = `/uploads/${req.file.filename}`;
+      const duplicates = store.findPotentialDuplicates(extracted);
+
+      if (req.body?.autoSave === 'true' || req.body?.autoSave === true) {
+        const created = store.createCustomer({
+          ...extracted,
+          image_path: publicPath,
+          source: 'web',
+        });
+        return res.json({
+          extracted: created,
+          image_path: publicPath,
+          duplicates,
+          saved: true,
+          ocr_engine: extracted.ocr_engine,
+          ai_warning: extracted.ai_warning,
+        });
+      }
+
+      res.json({
+        extracted: {
+          ...extracted,
+          image_path: publicPath,
+          source: 'web',
+        },
+        image_path: publicPath,
+        duplicates,
+        saved: false,
+        ocr_engine: extracted.ocr_engine,
+        ai_warning: extracted.ai_warning,
+      });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Parse pasted raw text (optional helper)
+  app.post('/api/parse-text', (req, res) => {
+    const text = req.body?.text || '';
+    res.json({ extracted: parseBusinessCardText(text) });
+  });
+
+  // Categories CRUD (needed_product & contact_type)
+  app.get('/api/categories', (_req, res) => {
+    res.json(store.listCategoryOptions());
+  });
+
+  app.post('/api/categories', (req, res) => {
+    try {
+      const { category, name } = req.body || {};
+      const item = store.addCategoryOption(category, name);
+      res.status(201).json({ item, categories: store.listCategoryOptions() });
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  app.put('/api/categories/:id', (req, res) => {
+    try {
+      const item = store.updateCategoryOption(req.params.id, req.body?.name);
+      if (!item) return res.status(404).json({ error: '分类不存在' });
+      res.json({ item, categories: store.listCategoryOptions() });
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  app.delete('/api/categories/:id', (req, res) => {
+    const ok = store.deleteCategoryOption(req.params.id);
+    if (!ok) return res.status(404).json({ error: '分类不存在' });
+    res.json({ ok: true, categories: store.listCategoryOptions() });
+  });
+
+  // Customers CRUD
+  app.get('/api/customers', (req, res) => {
+    const {
+      q = '',
+      tag = '',
+      needed_product = '',
+      contact_type = '',
+      limit = 200,
+      offset = 0,
+    } = req.query;
+    const items = store.listCustomers({ q, tag, needed_product, contact_type, limit, offset });
+    res.json({
+      items,
+      stats: store.getStats(),
+      categories: store.listCategoryOptions(),
+    });
+  });
+
+  app.get('/api/customers/:id', (req, res) => {
+    const item = store.getCustomer(req.params.id);
+    if (!item) return res.status(404).json({ error: '客户不存在' });
+    const messages = store.listMessages({ customerId: item.id, limit: 100 });
+    res.json({ item, messages });
+  });
+
+  app.post('/api/customers', (req, res) => {
+    try {
+      const created = store.createCustomer(req.body);
+      res.status(201).json({ item: created, categories: store.listCategoryOptions() });
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  app.put('/api/customers/:id', (req, res) => {
+    const updated = store.updateCustomer(req.params.id, req.body);
+    if (!updated) return res.status(404).json({ error: '客户不存在' });
+    res.json({ item: updated, categories: store.listCategoryOptions() });
+  });
+
+  app.delete('/api/customers/:id', (req, res) => {
+    const deleted = store.deleteCustomer(req.params.id);
+    if (!deleted) return res.status(404).json({ error: '客户不存在' });
+    res.json({ ok: true });
+  });
+
+  // Excel Export (.xlsx)
+  app.get('/api/export/excel', async (req, res) => {
+    try {
+      const { q = '', tag = '', needed_product = '', contact_type = '' } = req.query;
+      const customers = store.listCustomers({ q, tag, needed_product, contact_type, limit: 10000 });
+      const messages = store.listMessages({ limit: 10000 });
+      const buffer = await generateCustomersExcel(customers, messages);
+      const filename = `customers_${new Date().toISOString().slice(0, 10)}.xlsx`;
+      res.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      );
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.send(buffer);
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Telegram endpoints
+  app.get('/api/telegram/status', (_req, res) => {
+    res.json(telegramService.getStatus());
+  });
+
+  app.post('/api/telegram/start', async (_req, res) => {
+    try {
+      const status = await telegramService.start();
+      res.json(status);
+    } catch (err) {
+      res.status(400).json({ error: err.message, status: telegramService.getStatus() });
+    }
+  });
+
+  app.post('/api/telegram/stop', async (_req, res) => {
+    await telegramService.stop();
+    res.json(telegramService.getStatus());
+  });
+
+  app.get('/api/telegram/threads', (_req, res) => {
+    res.json({ threads: store.listChatThreads() });
+  });
+
+  app.get('/api/telegram/messages', (req, res) => {
+    const { customerId = null, chatId = null, limit = 100 } = req.query;
+    res.json({ messages: store.listMessages({ customerId, chatId, limit }) });
+  });
+
+  app.post('/api/telegram/send', async (req, res) => {
+    try {
+      const { chatId, customerId, text } = req.body || {};
+      if (!text || !String(text).trim()) {
+        return res.status(400).json({ error: '消息内容不能为空' });
+      }
+      let targetChatId = chatId;
+      if (!targetChatId && customerId) {
+        const c = store.getCustomer(customerId);
+        targetChatId = c?.telegram_chat_id;
+      }
+      if (!targetChatId) {
+        targetChatId = getEffectiveSettings().telegram_default_chat_id;
+      }
+      if (!targetChatId) {
+        return res.status(400).json({ error: '缺少目标 Chat ID（客户尚未绑定 Telegram Bot 对话，或未设置默认 Chat ID）' });
+      }
+      const result = await telegramService.sendMessage(targetChatId, String(text).trim(), {
+        customerId: customerId || null,
+        log: true,
+      });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/telegram/share-card', async (req, res) => {
+    try {
+      const { customerId, chatId } = req.body || {};
+      const customer = store.getCustomer(customerId);
+      if (!customer) return res.status(404).json({ error: '客户不存在' });
+      const targetChatId = chatId || getEffectiveSettings().telegram_default_chat_id || customer.telegram_chat_id;
+      if (!targetChatId) {
+        return res.status(400).json({ error: '请填写目标 Chat ID 或在设置中配置默认接收 Chat ID' });
+      }
+      await telegramService.sendCustomerCard(targetChatId, customer);
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Settings
+  app.get('/api/settings', (_req, res) => {
+    const s = getEffectiveSettings();
+    res.json({
+      telegram_bot_token: s.telegram_bot_token ? maskSecret(s.telegram_bot_token) : '',
+      telegram_bot_token_set: Boolean(s.telegram_bot_token),
+      telegram_default_chat_id: s.telegram_default_chat_id,
+      ai_provider: s.ai_provider,
+      ai_api_key: s.ai_api_key ? maskSecret(s.ai_api_key) : '',
+      ai_api_key_set: Boolean(s.ai_api_key),
+      ai_base_url: s.ai_base_url,
+      ai_model: s.ai_model,
+    });
+  });
+
+  app.put('/api/settings', async (req, res) => {
+    try {
+      const body = req.body || {};
+      const toSave = {};
+      const allowed = [
+        'telegram_bot_token',
+        'telegram_default_chat_id',
+        'ai_provider',
+        'ai_api_key',
+        'ai_base_url',
+        'ai_model',
+      ];
+      for (const key of allowed) {
+        if (Object.prototype.hasOwnProperty.call(body, key)) {
+          const val = String(body[key] ?? '').trim();
+          if ((key === 'telegram_bot_token' || key === 'ai_api_key') && val.includes('••••')) {
+            continue;
+          }
+          toSave[key] = val;
+        }
+      }
+      store.saveSettings(toSave);
+
+      if (Object.prototype.hasOwnProperty.call(toSave, 'telegram_bot_token')) {
+        if (toSave.telegram_bot_token) {
+          try {
+            await telegramService.start();
+          } catch (err) {
+            return res.json({
+              ok: true,
+              telegram: telegramService.getStatus(),
+              warning: `设置已保存，但 Telegram 连接失败：${err.message}`,
+            });
+          }
+        } else {
+          await telegramService.stop();
+        }
+      }
+
+      res.json({ ok: true, telegram: telegramService.getStatus() });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // SPA fallback
+  app.get('*', (req, res) => {
+    if (req.path.startsWith('/api/')) {
+      return res.status(404).json({ error: 'Not found' });
+    }
+    res.sendFile(path.join(publicDir, 'index.html'));
+  });
+
+  return { app, store, telegramService, getEffectiveSettings };
+}
+
+function maskSecret(str) {
+  if (!str) return '';
+  if (str.length <= 10) return '••••••';
+  return `${str.slice(0, 5)}••••${str.slice(-4)}`;
+}
+
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  const { app, telegramService, getEffectiveSettings } = createApp();
+  const PORT = Number(process.env.PORT) || 3000;
+  const HOST = process.env.HOST || '0.0.0.0';
+
+  app.listen(PORT, HOST, async () => {
+    console.log(`\n🚀 CardCRM 服务器已启动:`);
+    console.log(`   本机访问: http://localhost:${PORT}`);
+    const interfaces = os.networkInterfaces();
+    for (const name of Object.keys(interfaces)) {
+      for (const iface of interfaces[name] || []) {
+        if (iface.family === 'IPv4' && !iface.internal) {
+          console.log(`   手机局域网访问: http://${iface.address}:${PORT}`);
+        }
+      }
+    }
+
+    if (getEffectiveSettings().telegram_bot_token) {
+      try {
+        await telegramService.start();
+        console.log(`🤖 Telegram Bot 已连接: @${telegramService.botInfo?.username}`);
+      } catch (err) {
+        console.warn(`⚠️ Telegram Bot 启动失败: ${err.message}`);
+      }
+    } else {
+      console.log(`ℹ️ Telegram Bot 尚未配置 Token，可在网页端「设置」中添加。`);
+    }
+  });
+}
