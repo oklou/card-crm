@@ -8,6 +8,7 @@ import ExcelJS from 'exceljs';
 import { initDatabase } from '../src/db.js';
 import { parseBusinessCardText, extractCustomerFromImage } from '../src/ocr.js';
 import { generateCustomersExcel } from '../src/excel.js';
+import { TelegramService } from '../src/telegram.js';
 
 const ROOT_DIR = path.resolve(import.meta.dirname, '..');
 const VISION_BIN = path.join(ROOT_DIR, 'bin', 'vision_ocr');
@@ -247,5 +248,58 @@ if let tiff = image.tiffRepresentation,
   assert.equal(extracted.telegram_username, 'wanglei_bd');
   assert.match(extracted.phone, /136\s*8888\s*9999/);
 
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+test('Telegram post-scan follow-up notes, reply notes, and /note command append to customer notes', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cardcrm-tg-notes-'));
+  const store = initDatabase(path.join(tmpDir, 'test.db'));
+  const cust = store.createCustomer({ name: '张经理', company: '测试管道公司' });
+
+  const tg = new TelegramService({
+    store,
+    uploadsDir: tmpDir,
+    visionBinaryPath: VISION_BIN,
+    getSettings: () => ({}),
+  });
+  const replies = [];
+  tg.sendRawMessage = async (_chatId, text) => {
+    replies.push(text);
+    return { message_id: 900 + replies.length };
+  };
+
+  // Simulate recent card scan in chat 555
+  tg.lastScannedByChat.set('555', { customerId: cust.id, at: Date.now() });
+  tg.botMessageCustomerMap.set(888, cust.id);
+
+  // 1. Follow-up plain text sent right after scanning photo
+  await tg.handleIncomingMessage({
+    message_id: 1,
+    chat: { id: 555 },
+    from: { username: 'operator', first_name: 'Op' },
+    text: '展会认识，急需 IPS 316L 报价',
+  });
+  assert.equal(store.getCustomer(cust.id).notes, '展会认识，急需 IPS 316L 报价');
+
+  // 2. Reply to bot confirmation message
+  await tg.handleIncomingMessage({
+    message_id: 2,
+    chat: { id: 555 },
+    from: { username: 'operator', first_name: 'Op' },
+    reply_to_message: { message_id: 888, text: `客户资料 #${cust.id}` },
+    text: '下周二安排寄样品',
+  });
+  assert.match(store.getCustomer(cust.id).notes, /下周二安排寄样品/);
+
+  // 3. /note command with explicit ID
+  await tg.handleIncomingMessage({
+    message_id: 3,
+    chat: { id: 555 },
+    from: { username: 'operator', first_name: 'Op' },
+    text: `/note ${cust.id} 预算 20 万`,
+  });
+  assert.match(store.getCustomer(cust.id).notes, /预算 20 万/);
+
+  store.close();
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });

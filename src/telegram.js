@@ -17,6 +17,8 @@ export class TelegramService {
     this.lastError = '';
     this.abortController = null;
     this.sseClients = new Set();
+    this.lastScannedByChat = new Map();
+    this.botMessageCustomerMap = new Map();
   }
 
   addSSEClient(res) {
@@ -212,6 +214,8 @@ export class TelegramService {
         '',
         '您可以直接发送：',
         '📸 *名片照片 / 含文字照片* — 自动 OCR 识别并保存到客户数据库',
+        '📝 *发送文字备注* — 发完名片后 5 分钟内直接发送文字，或回复识别结果，自动记入该客户「备注」栏',
+        '📝 `/note [客户ID] 备注内容` — 手动给客户追加备注（不填 ID 默认最近扫描的客户）',
         '🔎 `/search 关键词` — 搜索客户信息',
         '📋 `/list` — 查看最近 10 位客户',
         '📊 `/stats` — 查看数据库统计',
@@ -221,6 +225,58 @@ export class TelegramService {
         `当前您的 Chat ID: \`${chatId}\``,
       ].join('\n');
       await this.sendRawMessage(chatId, helpText);
+      return;
+    }
+
+    if (text.startsWith('/note')) {
+      const rest = text.replace(/^\/note\s*/i, '').trim();
+      if (!rest) {
+        await this.sendRawMessage(
+          chatId,
+          '📝 用法：\n• `/note 备注内容`（添加到最近刚扫描的客户）\n• `/note 客户ID 备注内容`（添加到指定客户）'
+        );
+        return;
+      }
+
+      let targetId = null;
+      let noteContent = rest;
+      const idMatch = rest.match(/^#?(\d+)\s+([\s\S]+)$/);
+      if (idMatch) {
+        const candidateId = Number(idMatch[1]);
+        if (this.store.getCustomer(candidateId)) {
+          targetId = candidateId;
+          noteContent = idMatch[2].trim();
+        }
+      }
+      if (!targetId) {
+        targetId = this.lastScannedByChat.get(chatId)?.customerId || null;
+      }
+      if (!targetId) {
+        await this.sendRawMessage(chatId, '❌ 请先发送名片照片，或指定客户 ID：`/note 1 客户需要IPS 316L报价`');
+        return;
+      }
+
+      const updated = this.store.appendCustomerNote(targetId, noteContent);
+      if (!updated) {
+        await this.sendRawMessage(chatId, `❌ 未找到客户 #${targetId}`);
+        return;
+      }
+      this.store.logMessage({
+        customer_id: updated.id,
+        chat_id: chatId,
+        username,
+        sender_name: senderName,
+        direction: 'in',
+        message_type: 'text',
+        content: `[备注] ${noteContent}`,
+        telegram_message_id: msg.message_id,
+      });
+      this.broadcast('customer_updated', updated);
+      this.broadcast('telegram_message', { chatId, customerId: updated.id });
+      await this.sendRawMessage(
+        chatId,
+        `✅ 已添加到客户 #${updated.id} *${updated.name || '未命名'}* 的备注栏：\n📝 ${updated.notes}`
+      );
       return;
     }
 
@@ -308,7 +364,10 @@ export class TelegramService {
         notes: text ? `${text}${extracted.notes ? '\n' + extracted.notes : ''}` : extracted.notes,
         image_path: file.publicPath,
         source: 'telegram',
+        created_by: `Telegram:${senderName}`,
       });
+
+      this.lastScannedByChat.set(chatId, { customerId: created.id, at: Date.now() });
 
       this.store.logMessage({
         customer_id: created.id,
@@ -325,17 +384,78 @@ export class TelegramService {
       this.broadcast('customer_created', created);
       this.broadcast('telegram_message', { chatId, customerId: created.id });
 
-      await this.sendRawMessage(
+      const sentMsg = await this.sendRawMessage(
         chatId,
-        `✅ *名片识别成功并已入库！*\n\n${this.formatCustomerSummary(created)}\n\n💡 如需修改细节，可在网页端打开编辑。`
+        `✅ *名片识别成功并已入库！*\n\n${this.formatCustomerSummary(created)}\n\n💡 *补充备注*：5 分钟内直接发送文字（或回复本条消息 / 发送 \`/note 备注内容\`），将自动存入该客户的「备注」栏。`
       );
+      if (sentMsg?.message_id) {
+        this.botMessageCustomerMap.set(sentMsg.message_id, created.id);
+      }
       return;
     }
 
-    // Normal text message -> associate with existing customer if matched by chat_id or username
+    // Check if replying to a Bot customer summary message -> append to that customer's notes
+    if (msg.reply_to_message && text && !text.startsWith('/')) {
+      let replyCustId = this.botMessageCustomerMap.get(msg.reply_to_message.message_id) || null;
+      if (!replyCustId && msg.reply_to_message.text) {
+        const m = msg.reply_to_message.text.match(/客户资料\s*#(\d+)/);
+        if (m) replyCustId = Number(m[1]);
+      }
+      if (replyCustId) {
+        const updated = this.store.appendCustomerNote(replyCustId, text);
+        if (updated) {
+          this.lastScannedByChat.set(chatId, { customerId: updated.id, at: Date.now() });
+          const logged = this.store.logMessage({
+            customer_id: updated.id,
+            chat_id: chatId,
+            username,
+            sender_name: senderName,
+            direction: 'in',
+            message_type: 'text',
+            content: `[备注] ${text}`,
+            telegram_message_id: msg.message_id,
+          });
+          this.broadcast('customer_updated', updated);
+          this.broadcast('telegram_message', { chatId, customerId: updated.id, message: logged });
+          await this.sendRawMessage(
+            chatId,
+            `📝 已将备注添加到客户 #${updated.id} *${updated.name || '未命名'}*：\n${updated.notes}`
+          );
+          return;
+        }
+      }
+    }
+
+    // Normal text message -> associate with existing bound customer if matched
     const matchedCustomer = this.store.findCustomerByTelegram(chatId, username);
     if (matchedCustomer && !matchedCustomer.telegram_chat_id) {
       this.store.updateCustomer(matchedCustomer.id, { telegram_chat_id: chatId });
+    }
+
+    // If not a bound customer chat, check if a business card was recently scanned in this chat (within 5 min) -> save as note!
+    const recentScan = this.lastScannedByChat.get(chatId);
+    if (!matchedCustomer && recentScan && text && !text.startsWith('/') && Date.now() - recentScan.at < 5 * 60 * 1000) {
+      const updated = this.store.appendCustomerNote(recentScan.customerId, text);
+      if (updated) {
+        recentScan.at = Date.now();
+        const logged = this.store.logMessage({
+          customer_id: updated.id,
+          chat_id: chatId,
+          username,
+          sender_name: senderName,
+          direction: 'in',
+          message_type: 'text',
+          content: `[备注] ${text}`,
+          telegram_message_id: msg.message_id,
+        });
+        this.broadcast('customer_updated', updated);
+        this.broadcast('telegram_message', { chatId, customerId: updated.id, message: logged });
+        await this.sendRawMessage(
+          chatId,
+          `📝 已将客户备注写入 #${updated.id} *${updated.name || '未命名'}*：\n${updated.notes}`
+        );
+        return;
+      }
     }
 
     const logged = this.store.logMessage({

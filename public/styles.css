@@ -740,6 +740,39 @@ input:focus, select:focus, textarea:focus {
   padding: 6px 10px;
   font-size: 0.85rem;
 }
+
+.cust-notes-box {
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 8px 10px;
+  font-size: 0.84rem;
+  color: #334155;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cust-notes-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.cust-notes-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.45;
+}
+.cust-notes-inline textarea {
+  font-size: 0.84rem;
+  padding: 6px 8px;
+}
+.cust-notes-inline-actions {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+  margin-top: 6px;
+}
 @media (max-width: 768px) {
   .cat-mgr-grid {
     grid-template-columns: 1fr;

@@ -840,6 +840,20 @@ function renderCustomers() {
           ${c.telegram_chat_id ? `<span class="mini-tag tg">Bot 已绑定</span>` : ''}
           ${tags.map((t) => `<span class="mini-tag">${escapeHtml(t)}</span>`).join('')}
         </div>
+        <div class="cust-notes-box" data-notes-id="${c.id}">
+          <div class="cust-notes-header">
+            <strong>📝 客户备注</strong>
+            <button type="button" class="link-btn quick-note-edit-btn" data-id="${c.id}">编辑备注</button>
+          </div>
+          <div class="cust-notes-text" id="cust-notes-text-${c.id}">${c.notes ? escapeHtml(c.notes) : '<span class="muted">暂无备注（可在 Telegram 识别后发送补充，或点击右上角手动添加）</span>'}</div>
+          <div class="cust-notes-inline hidden" id="cust-notes-inline-${c.id}">
+            <textarea rows="2" id="cust-notes-input-${c.id}" placeholder="输入客户备注信息...">${escapeHtml(c.notes || '')}</textarea>
+            <div class="cust-notes-inline-actions">
+              <button type="button" class="btn btn-sm btn-outline quick-note-cancel-btn" data-id="${c.id}">取消</button>
+              <button type="button" class="btn btn-sm btn-primary quick-note-save-btn" data-id="${c.id}">保存备注</button>
+            </div>
+          </div>
+        </div>
         <div class="cust-actions">
           ${c.phone ? `<a class="btn btn-sm btn-outline" href="tel:${escapeHtml(c.phone.split('/')[0].trim())}">📞 拨号</a>` : ''}
           ${tgHandle ? `<a class="btn btn-sm btn-outline" href="https://t.me/${escapeHtml(c.telegram_username.replace(/^@+/, ''))}" target="_blank" rel="noopener">✈️ Telegram</a>` : ''}
@@ -858,6 +872,41 @@ function renderCustomers() {
       state.activeChatId = btn.dataset.chat;
       state.activeCustomerId = Number(btn.dataset.id);
       switchTab('telegram');
+    });
+  });
+
+  box.querySelectorAll('.quick-note-edit-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.id;
+      $(`#cust-notes-text-${id}`).classList.add('hidden');
+      $(`#cust-notes-inline-${id}`).classList.remove('hidden');
+      $(`#cust-notes-input-${id}`).focus();
+    });
+  });
+
+  box.querySelectorAll('.quick-note-cancel-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.id;
+      $(`#cust-notes-inline-${id}`).classList.add('hidden');
+      $(`#cust-notes-text-${id}`).classList.remove('hidden');
+    });
+  });
+
+  box.querySelectorAll('.quick-note-save-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.id;
+      const notes = $(`#cust-notes-input-${id}`).value.trim();
+      try {
+        await api(`/api/customers/${id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ notes }),
+        });
+        toast('客户备注已保存', 'success');
+        loadCustomers();
+      } catch (err) {
+        toast(err.message, 'error');
+      }
     });
   });
 }

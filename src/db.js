@@ -428,6 +428,16 @@ export class CRMStore {
     return this.getCustomer(id);
   }
 
+  appendCustomerNote(id, noteText) {
+    const clean = String(noteText || '').trim();
+    if (!clean) return this.getCustomer(id);
+    const existing = this.getCustomer(id);
+    if (!existing) return null;
+    const prev = (existing.notes || '').trim();
+    const combined = prev ? `${prev}\n${clean}` : clean;
+    return this.updateCustomer(id, { notes: combined });
+  }
+
   deleteCustomer(id) {
     const existing = this.getCustomer(id);
     if (!existing) return false;
