@@ -9,6 +9,7 @@ import { initDatabase } from '../src/db.js';
 import { parseBusinessCardText, extractCustomerFromImage } from '../src/ocr.js';
 import { generateCustomersExcel } from '../src/excel.js';
 import { TelegramService } from '../src/telegram.js';
+import { parseCSV, mapLeadRecordToCustomer } from '../scripts/import-csv.js';
 
 const ROOT_DIR = path.resolve(import.meta.dirname, '..');
 const VISION_BIN = path.join(ROOT_DIR, 'bin', 'vision_ocr');
@@ -302,4 +303,23 @@ test('Telegram post-scan follow-up notes, reply notes, and /note command append 
 
   store.close();
   fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+test('parseCSV and mapLeadRecordToCustomer handle quoted fields, emails, phones, and IPS GAS category', () => {
+  const csv = [
+    '市场,跟进顺序,业务类型,企业 / 跟进组,建议转接,公开业务依据,公开联络入口,核实与去重,建议首问,Suggested question,来源一',
+    '阿联酋,技术核实,工程,Al Shola,迪拜 · 项目总监,帖中列 Gopinath Vilambil 为项目总监,info@alsholagas.ae,"总机 +971 4 396 1620。",是否限牌？,"Is it brand-locked, or open?",https://alsholagas.ae/',
+  ].join('\n');
+  const rows = parseCSV(csv);
+  assert.equal(rows.length, 1);
+  const mapped = mapLeadRecordToCustomer(rows[0], { neededProduct: 'IPS GAS', contactType: 'ZEP客户' });
+  assert.equal(mapped.name, 'Gopinath Vilambil');
+  assert.equal(mapped.company, 'Al Shola');
+  assert.equal(mapped.needed_product, 'IPS GAS');
+  assert.equal(mapped.contact_type, 'ZEP客户');
+  assert.equal(mapped.email, 'info@alsholagas.ae');
+  assert.equal(mapped.phone, '+971 4 396 1620');
+  assert.equal(mapped.website, 'https://alsholagas.ae/');
+  assert.equal(mapped.tags, '阿联酋, 技术核实, 工程');
+  assert.match(mapped.notes, /Is it brand-locked, or open\?/);
 });
