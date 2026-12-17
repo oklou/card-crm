@@ -241,6 +241,7 @@
               <p class="muted" id="customers-summary">共 0 位客户</p>
             </div>
             <div class="head-actions">
+              <button class="btn btn-outline" id="cust-import-csv-btn">📤 导入 CSV</button>
               <button class="btn btn-success" id="cust-export-btn">📥 导出 Excel</button>
               <button class="btn btn-primary" id="new-customer-btn">+ 手动新建</button>
             </div>
@@ -347,11 +348,12 @@
             </div>
 
             <div class="card">
-              <h3>📥 Excel 数据库导出</h3>
-              <p class="muted small">导出为标准 <code>.xlsx</code> 文件，包含「客户信息」和「Telegram 交流记录」两个工作表，支持 Excel / WPS / Numbers 打开。</p>
+              <h3>📥 Excel 导出与 CSV 批量导入</h3>
+              <p class="muted small">导出为标准 <code>.xlsx</code> 文件，或直接上传 <code>.csv</code> 表格批量导入客户联系方式。</p>
               <div class="export-actions">
                 <button class="btn btn-success" id="settings-export-all">导出全部数据 (.xlsx)</button>
                 <button class="btn btn-outline" id="settings-export-filtered">按当前搜索/标签导出 (.xlsx)</button>
+                <button type="button" class="btn btn-primary" id="settings-import-csv-btn">📤 导入 CSV 客户</button>
               </div>
             </div>
 
@@ -607,6 +609,50 @@
         <div class="modal-foot">
           <button type="button" class="btn btn-outline" data-close="password-modal">取消</button>
           <button type="submit" class="btn btn-primary">确认修改</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- CSV Import Modal -->
+  <div class="modal hidden" id="csv-import-modal">
+    <div class="modal-backdrop" data-close="csv-import-modal"></div>
+    <div class="modal-card">
+      <div class="modal-head">
+        <strong>📤 批量导入 CSV 客户资料</strong>
+        <button class="icon-btn" data-close="csv-import-modal">✕</button>
+      </div>
+      <form id="csv-import-form" class="modal-body">
+        <p class="muted small" style="margin:0;">
+          支持 <strong>ZEP 潜在客户开发 CSV</strong>（自动提取邮箱、电话、官网、建议首问与备注），也支持通用表头 CSV（姓名、公司、职位、电话、邮箱、微信、网站、地址、标签、备注）。
+        </p>
+        <label>选择 CSV 文件 *
+          <input type="file" id="csv-file-input" accept=".csv,text/csv" required />
+        </label>
+        <div class="field-group full">
+          <div class="label-row">
+            <span>默认归类需求产品（可多选，CSV 行内未指定时生效）<span class="multi-count-badge" data-count-for="needed_product"></span></span>
+          </div>
+          <div class="multi-select-box" data-target="needed_product" data-category="product">
+            <div class="multi-chips"></div>
+            <input type="hidden" name="needed_product" />
+          </div>
+        </div>
+        <div class="field-group">
+          <label for="csv-contact-type">默认联系人类型（可选）</label>
+          <div class="combo-field">
+            <select id="csv-contact-type" class="combo-select" data-target="contact_type" data-category="contact_type"></select>
+            <input type="text" name="contact_type" class="combo-input hidden" placeholder="手动输入联系人类型" />
+          </div>
+        </div>
+        <label style="flex-direction:row;align-items:center;gap:8px;cursor:pointer;">
+          <input type="checkbox" name="skipDuplicates" checked style="width:auto;" />
+          <span>按公司名称自动去重（跳过数据库里已存在的同公司客户）</span>
+        </label>
+        <div class="duplicate-alert hidden" id="csv-import-result" style="background:#d1fae5;color:#065f46;"></div>
+        <div class="modal-foot">
+          <button type="button" class="btn btn-outline" data-close="csv-import-modal">关闭</button>
+          <button type="submit" class="btn btn-primary" id="csv-import-submit-btn">开始导入</button>
         </div>
       </form>
     </div>

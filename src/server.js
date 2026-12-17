@@ -9,6 +9,7 @@ import { initDatabase } from './db.js';
 import { extractCustomerFromImage, parseBusinessCardText } from './ocr.js';
 import { generateCustomersExcel } from './excel.js';
 import { TelegramService } from './telegram.js';
+import { importCustomersFromCsvText } from './csv.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
@@ -337,6 +338,32 @@ export function createApp({
     if (!item) return res.status(404).json({ error: '客户不存在' });
     const messages = store.listMessages({ customerId: item.id, limit: 100 });
     res.json({ item, messages });
+  });
+
+  app.post('/api/customers/import-csv', requireAuth, (req, res) => {
+    try {
+      const { csvText, needed_product = '', contact_type = '', skipDuplicates = true } = req.body || {};
+      if (!csvText || !String(csvText).trim()) {
+        return res.status(400).json({ error: '请先选择并读取 CSV 文件' });
+      }
+      const result = importCustomersFromCsvText(store, String(csvText), {
+        neededProduct: String(needed_product || ''),
+        contactType: String(contact_type || ''),
+        skipDuplicates: Boolean(skipDuplicates),
+        createdBy: req.user.name || req.user.email,
+      });
+      res.status(201).json({
+        ok: true,
+        total: result.total,
+        insertedCount: result.inserted.length,
+        skippedCount: result.skipped.length,
+        skipped: result.skipped,
+        stats: store.getStats(),
+        categories: store.listCategoryOptions(),
+      });
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
   });
 
   app.post('/api/customers', requireAuth, (req, res) => {

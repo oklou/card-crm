@@ -1067,6 +1067,62 @@ $('#export-backup-btn')?.addEventListener('click', () => {
   window.location.href = '/api/backup/export';
 });
 
+function openCsvImportModal() {
+  const form = $('#csv-import-form');
+  form.reset();
+  if (form.elements.needed_product) form.elements.needed_product.value = '';
+  if (form.elements.contact_type) form.elements.contact_type.value = '';
+  $('#csv-import-result').classList.add('hidden');
+  syncComboWidgets(form);
+  openModal('csv-import-modal');
+}
+
+$('#cust-import-csv-btn')?.addEventListener('click', openCsvImportModal);
+$('#settings-import-csv-btn')?.addEventListener('click', openCsvImportModal);
+
+$('#csv-import-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const fileInput = $('#csv-file-input');
+  const file = fileInput?.files?.[0];
+  if (!file) {
+    toast('请选择要导入的 CSV 文件', 'error');
+    return;
+  }
+  const btn = $('#csv-import-submit-btn');
+  const resBox = $('#csv-import-result');
+  resBox.classList.add('hidden');
+  btn.disabled = true;
+  btn.textContent = '导入中...';
+
+  try {
+    const csvText = await file.text();
+    const form = e.target;
+    const payload = {
+      csvText,
+      needed_product: form.elements.needed_product?.value || '',
+      contact_type: form.elements.contact_type?.value || '',
+      skipDuplicates: Boolean(form.elements.skipDuplicates?.checked),
+    };
+    const res = await api('/api/customers/import-csv', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (res.categories) setCategories(res.categories);
+    if (res.stats) updateStatsUI(res.stats);
+    resBox.textContent = `✅ 导入完成：共读取 ${res.total} 行，成功新增 ${res.insertedCount} 条，跳过重复 ${res.skippedCount} 条。`;
+    resBox.classList.remove('hidden');
+    toast(`成功导入 ${res.insertedCount} 位客户`, 'success');
+    loadCustomers();
+    loadMeta();
+  } catch (err) {
+    toast(`CSV 导入失败: ${err.message}`, 'error');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '开始导入';
+  }
+});
+
 $('#import-backup-input')?.addEventListener('change', async (e) => {
   const file = e.target.files?.[0];
   e.target.value = '';

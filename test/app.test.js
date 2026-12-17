@@ -9,7 +9,7 @@ import { initDatabase } from '../src/db.js';
 import { parseBusinessCardText, extractCustomerFromImage } from '../src/ocr.js';
 import { generateCustomersExcel } from '../src/excel.js';
 import { TelegramService } from '../src/telegram.js';
-import { parseCSV, mapLeadRecordToCustomer } from '../scripts/import-csv.js';
+import { parseCSV, mapLeadRecordToCustomer } from '../src/csv.js';
 
 const ROOT_DIR = path.resolve(import.meta.dirname, '..');
 const VISION_BIN = path.join(ROOT_DIR, 'bin', 'vision_ocr');
@@ -322,4 +322,17 @@ test('parseCSV and mapLeadRecordToCustomer handle quoted fields, emails, phones,
   assert.equal(mapped.website, 'https://alsholagas.ae/');
   assert.equal(mapped.tags, '阿联酋, 技术核实, 工程');
   assert.match(mapped.notes, /Is it brand-locked, or open\?/);
+
+  const genericCsv = [
+    '姓名,公司,职位,电话,邮箱,标签,备注',
+    '李总,华东管道工程,采购总监,13811112222,li@eastpipe.cn,VIP,需要报价单',
+  ].join('\n');
+  const gRows = parseCSV(genericCsv);
+  const gMapped = mapLeadRecordToCustomer(gRows[0], { neededProduct: 'IPS Water', contactType: 'ZEP客户' });
+  assert.equal(gMapped.name, '李总');
+  assert.equal(gMapped.company, '华东管道工程');
+  assert.equal(gMapped.needed_product, 'IPS Water');
+  assert.equal(gMapped.contact_type, 'ZEP客户');
+  assert.equal(gMapped.phone, '13811112222');
+  assert.equal(gMapped.email, 'li@eastpipe.cn');
 });

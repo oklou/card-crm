@@ -240,6 +240,44 @@ if let tiff = image.tiffRepresentation,
       assert.equal(list2Data.items.length, 1);
       assert.equal(list2Data.items[0].needed_product, 'IPS GAS V2, IPS 316L');
       assert.ok(fs.existsSync(path.join(tmpDir2, 'uploads', backupBundle.uploads[0].filename)));
+
+      // 6. Web CSV import API (imports new leads & skips duplicates on re-import)
+      const csvText = [
+        '市场,跟进顺序,业务类型,企业 / 跟进组,建议转接,公开业务依据,公开联络入口,核实与去重,建议首问,Suggested question,来源一',
+        '沙特,首联,渠道,Asas Al-Modon Trading,利雅得 · 采购经理,LPG管件,ameersk@asasmodon.com,,问题1,Question 1,https://asasmodon.com/',
+        '阿联酋,跟进,工程,Brothers Gas,阿联酋 · LPG 工程事业部,LPG工程,电话 +971 56 508 8877,,问题2,Question 2,https://www.brothersgas.com/',
+      ].join('\n');
+
+      const csvImport1 = await fetch(`${base2}/api/customers/import-csv`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: cookie2 },
+        body: JSON.stringify({
+          csvText,
+          needed_product: 'IPS GAS',
+          contact_type: 'ZEP客户',
+          skipDuplicates: true,
+        }),
+      });
+      assert.equal(csvImport1.status, 201);
+      const csvData1 = await csvImport1.json();
+      assert.equal(csvData1.insertedCount, 2);
+      assert.equal(csvData1.skippedCount, 0);
+
+      // Second import with same CSV skips duplicates
+      const csvImport2 = await fetch(`${base2}/api/customers/import-csv`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: cookie2 },
+        body: JSON.stringify({
+          csvText,
+          needed_product: 'IPS GAS',
+          contact_type: 'ZEP客户',
+          skipDuplicates: true,
+        }),
+      });
+      assert.equal(csvImport2.status, 201);
+      const csvData2 = await csvImport2.json();
+      assert.equal(csvData2.insertedCount, 0);
+      assert.equal(csvData2.skippedCount, 2);
     } finally {
       await new Promise((resolve) => server2.close(resolve));
       app2.store.close();
