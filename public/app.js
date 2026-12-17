@@ -1080,6 +1080,15 @@ function openCsvImportModal() {
 $('#cust-import-csv-btn')?.addEventListener('click', openCsvImportModal);
 $('#settings-import-csv-btn')?.addEventListener('click', openCsvImportModal);
 
+async function readCsvFileText(file) {
+  const buf = await file.arrayBuffer();
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(buf);
+  } catch {
+    return new TextDecoder('gb18030').decode(buf);
+  }
+}
+
 $('#csv-import-form')?.addEventListener('submit', async (e) => {
   e.preventDefault();
   const fileInput = $('#csv-file-input');
@@ -1095,7 +1104,7 @@ $('#csv-import-form')?.addEventListener('submit', async (e) => {
   btn.textContent = '导入中...';
 
   try {
-    const csvText = await file.text();
+    const csvText = await readCsvFileText(file);
     const form = e.target;
     const payload = {
       csvText,
