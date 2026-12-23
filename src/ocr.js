@@ -308,7 +308,8 @@ export function parseBusinessCardText(ocrResult) {
   for (let i = 0; i < lines.length; i++) {
     if (consumed.has(i)) continue;
     const line = lines[i];
-    if (ADDRESS_PATTERN.test(line) && !EMAIL_TEST_PATTERN.test(line) && !COMPANY_PATTERN.test(line)) {
+    const isParkAddress = /(?:Industrial\s*Park|Business\s*Park|Tech(?:no)?\s*Park|Science\s*Park)/i.test(line);
+    if (ADDRESS_PATTERN.test(line) && !EMAIL_TEST_PATTERN.test(line) && (isParkAddress || !COMPANY_PATTERN.test(line))) {
       result.address = result.address ? `${result.address} ${line}` : line;
       consumed.add(i);
     }
