@@ -69,6 +69,10 @@ const ADDRESS_PATTERN =
 const WEBSITE_PATTERN = /(?:https?:\/\/|www\.)[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?:\/[^\s,;]*)?/gi;
 const EMAIL_PATTERN = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/gi;
 const WECHAT_PATTERN = /(?:微信(?:号)?|WeChat|VX|WX)\s*[:：]?\s*([a-zA-Z0-9_-]{5,32})/i;
+const WHATSAPP_PATTERN = /(?:WhatsApp|WA)\s*[:：]?\s*(\+?\d[\d\s()-]{6,20}\d)/i;
+const WHATSAPP_LINK_PATTERN = /wa\.me\/(\d{7,15})/i;
+const SOCIAL_URL_PATTERN = /https?:\/\/(?:[\w-]+\.)?(?:linkedin\.com|instagram\.com|facebook\.com|fb\.com|twitter\.com|x\.com|youtube\.com|tiktok\.com|line\.me)\/[^\s,;)]+/gi;
+const SOCIAL_LABEL_PATTERN = /(?:LinkedIn|Instagram|Facebook|Twitter|X|Line|Skype|YouTube|TikTok)\s*[:：]\s*([^\s,;]+)/gi;
 const TELEGRAM_PATTERN = /(?:Telegram|TG|电报)\s*[:：]?\s*@?([a-zA-Z0-9_]{4,32})/i;
 
 function normalizePhone(raw) {
@@ -134,6 +138,8 @@ export function parseBusinessCardText(ocrResult) {
     phone: '',
     email: '',
     wechat: '',
+    whatsapp: '',
+    social_media: '',
     telegram_username: '',
     website: '',
     address: '',
@@ -150,9 +156,10 @@ export function parseBusinessCardText(ocrResult) {
     result.email = [...new Set(emails.map((e) => e.toLowerCase()))].join(', ');
   }
 
-  // 2. Websites (avoid matching email domain parts)
+  // 2. Websites (avoid matching email domain parts or social media profile URLs)
   const textWithoutEmails = rawText.replace(EMAIL_PATTERN, ' ');
-  const websites = textWithoutEmails.match(WEBSITE_PATTERN) || [];
+  const textWithoutEmailsOrSocial = textWithoutEmails.replace(SOCIAL_URL_PATTERN, ' ');
+  const websites = textWithoutEmailsOrSocial.match(WEBSITE_PATTERN) || [];
   if (websites.length) {
     result.website = [...new Set(websites)].slice(0, 2).join(', ');
   }
@@ -163,10 +170,30 @@ export function parseBusinessCardText(ocrResult) {
     result.phone = phones.slice(0, 3).join(' / ');
   }
 
-  // 4. WeChat & Telegram
+  // 4. WeChat, WhatsApp, Social Media & Telegram
   const wechatMatch = rawText.match(WECHAT_PATTERN);
   if (wechatMatch) {
     result.wechat = wechatMatch[1].trim();
+  }
+
+  const waMatch = rawText.match(WHATSAPP_PATTERN);
+  if (waMatch) {
+    result.whatsapp = normalizePhone(waMatch[1]);
+  } else {
+    const waLink = rawText.match(WHATSAPP_LINK_PATTERN);
+    if (waLink) result.whatsapp = `+${waLink[1]}`;
+  }
+
+  const socialItems = new Set();
+  for (const m of rawText.match(SOCIAL_URL_PATTERN) || []) {
+    socialItems.add(m.trim());
+  }
+  let smMatch;
+  while ((smMatch = SOCIAL_LABEL_PATTERN.exec(rawText)) !== null) {
+    socialItems.add(smMatch[0].trim());
+  }
+  if (socialItems.size) {
+    result.social_media = Array.from(socialItems).join(', ');
   }
 
   const tgMatch = rawText.match(TELEGRAM_PATTERN);
@@ -312,6 +339,8 @@ Return ONLY valid JSON with these exact string keys (use "" if unknown):
   "phone": "",
   "email": "",
   "wechat": "",
+  "whatsapp": "",
+  "social_media": "",
   "telegram_username": "",
   "website": "",
   "address": "",

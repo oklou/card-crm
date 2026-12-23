@@ -893,6 +893,7 @@ function renderCustomers() {
         .map((p) => p.trim())
         .filter(Boolean);
       const tgHandle = c.telegram_username ? `@${c.telegram_username.replace(/^@+/, '')}` : '';
+      const waDigits = (c.whatsapp || '').replace(/[^\d]/g, '');
       return `
       <div class="customer-card" data-id="${c.id}">
         <div class="cust-top">
@@ -901,13 +902,15 @@ function renderCustomers() {
             <div class="cust-name">${escapeHtml(c.name || '未命名客户')}</div>
             <div class="cust-sub">${escapeHtml([c.title, c.company].filter(Boolean).join(' · ') || '未填写公司/职位')}</div>
           </div>
-          ${c.image_path ? `<img class="cust-thumb" src="${escapeHtml(c.image_path)}" alt="名片" />` : ''}
+          ${c.image_path ? `<img class="cust-thumb edit-cust-btn" data-id="${c.id}" style="cursor:pointer;" title="点击查看/下载名片照片" src="${escapeHtml(c.image_path)}" alt="名片" />` : ''}
         </div>
         <div class="cust-info">
           ${c.phone ? `<div>📞 ${escapeHtml(c.phone)}</div>` : ''}
           ${c.email ? `<div>✉️ ${escapeHtml(c.email)}</div>` : ''}
           ${c.website ? `<div>🌐 <a href="${escapeHtml(/^https?:\/\//i.test(c.website) ? c.website : 'https://' + c.website)}" target="_blank" rel="noopener">${escapeHtml(c.website)}</a></div>` : ''}
           ${c.wechat ? `<div>💬 微信: ${escapeHtml(c.wechat)}</div>` : ''}
+          ${c.whatsapp ? `<div>📱 WhatsApp: ${escapeHtml(c.whatsapp)}</div>` : ''}
+          ${c.social_media ? `<div>🔗 社交: ${/^https?:\/\//i.test(c.social_media) ? `<a href="${escapeHtml(c.social_media.split(/[,，\s]+/)[0])}" target="_blank" rel="noopener">${escapeHtml(c.social_media)}</a>` : escapeHtml(c.social_media)}</div>` : ''}
           ${tgHandle ? `<div>✈️ TG: ${escapeHtml(tgHandle)}</div>` : ''}
           ${c.address ? `<div>📍 ${escapeHtml(c.address)}</div>` : ''}
         </div>
@@ -935,6 +938,7 @@ function renderCustomers() {
         </div>
         <div class="cust-actions">
           ${c.phone ? `<a class="btn btn-sm btn-outline" href="tel:${escapeHtml(c.phone.split('/')[0].trim())}">📞 拨号</a>` : ''}
+          ${waDigits ? `<a class="btn btn-sm btn-outline" href="https://wa.me/${escapeHtml(waDigits)}" target="_blank" rel="noopener">📱 WhatsApp</a>` : ''}
           ${tgHandle ? `<a class="btn btn-sm btn-outline" href="https://t.me/${escapeHtml(c.telegram_username.replace(/^@+/, ''))}" target="_blank" rel="noopener">✈️ Telegram</a>` : ''}
           ${c.telegram_chat_id ? `<button class="btn btn-sm btn-outline open-tg-chat-btn" data-chat="${escapeHtml(c.telegram_chat_id)}" data-id="${c.id}">💬 Bot消息</button>` : ''}
           <button class="btn btn-sm btn-primary edit-cust-btn" data-id="${c.id}">详情/编辑</button>
@@ -1032,6 +1036,12 @@ async function openCustomerModal(id) {
 
   if (c.image_path) {
     $('#cust-modal-img').src = c.image_path;
+    const dl = $('#cust-modal-download-img');
+    if (dl) {
+      dl.href = c.image_path;
+      const ext = c.image_path.includes('.') ? c.image_path.slice(c.image_path.lastIndexOf('.')) : '.jpg';
+      dl.download = `${c.name || c.company || 'card_' + c.id}${ext}`;
+    }
     imgWrap.classList.remove('hidden');
   } else {
     imgWrap.classList.add('hidden');
@@ -1123,8 +1133,8 @@ $('#cust-delete-btn').addEventListener('click', async () => {
   }
 });
 
-// Excel Export
-function triggerExcelExport(filtered = false) {
+// Excel & Bundle Export
+function buildExportQuery(filtered = false) {
   const params = new URLSearchParams();
   if (filtered) {
     if (state.searchQuery) params.set('q', state.searchQuery);
@@ -1135,15 +1145,26 @@ function triggerExcelExport(filtered = false) {
     if (state.filterCompany) params.set('company', state.filterCompany);
     if (state.filterWebsite) params.set('website', state.filterWebsite);
   }
-  const qs = params.toString();
+  return params.toString();
+}
+
+function triggerExcelExport(filtered = false) {
+  const qs = buildExportQuery(filtered);
   window.location.href = `/api/export/excel${qs ? '?' + qs : ''}`;
+}
+
+function triggerBundleExport(filtered = false) {
+  const qs = buildExportQuery(filtered);
+  window.location.href = `/api/export/bundle${qs ? '?' + qs : ''}`;
 }
 
 $('#sidebar-export-btn').addEventListener('click', () => triggerExcelExport(false));
 $('#mobile-export-btn').addEventListener('click', () => triggerExcelExport(false));
 $('#cust-export-btn').addEventListener('click', () => triggerExcelExport(true));
+$('#cust-export-bundle-btn')?.addEventListener('click', () => triggerBundleExport(true));
 $('#settings-export-all').addEventListener('click', () => triggerExcelExport(false));
 $('#settings-export-filtered').addEventListener('click', () => triggerExcelExport(true));
+$('#settings-export-bundle')?.addEventListener('click', () => triggerBundleExport(false));
 
 $('#export-backup-btn')?.addEventListener('click', () => {
   window.location.href = '/api/backup/export';

@@ -201,6 +201,12 @@
                     <label>微信
                       <input type="text" name="wechat" placeholder="微信号" />
                     </label>
+                    <label>WhatsApp
+                      <input type="text" name="whatsapp" placeholder="WhatsApp 号码，如 +966 50..." />
+                    </label>
+                    <label>其他社交媒体
+                      <input type="text" name="social_media" placeholder="LinkedIn / Instagram / Facebook / Line..." />
+                    </label>
                     <label>Telegram 用户名
                       <input type="text" name="telegram_username" placeholder="不含 @，例如 alice_tg" />
                     </label>
@@ -246,6 +252,7 @@
             <div class="head-actions">
               <button class="btn btn-outline" id="cust-import-csv-btn">📤 导入 CSV</button>
               <button class="btn btn-success" id="cust-export-btn">📥 导出 Excel</button>
+              <button class="btn btn-outline" id="cust-export-bundle-btn">📦 导出 Excel+照片</button>
               <button class="btn btn-primary" id="new-customer-btn">+ 手动新建</button>
             </div>
           </div>
@@ -362,10 +369,11 @@
 
             <div class="card">
               <h3>📥 Excel 导出与 CSV 批量导入</h3>
-              <p class="muted small">导出为标准 <code>.xlsx</code> 文件，或直接上传 <code>.csv</code> 表格批量导入客户联系方式。</p>
+              <p class="muted small">导出的 <code>.xlsx</code> 文件会自动内嵌名片照片；也可打包下载包含 Excel 与全部名片原图的 <code>.zip</code> 压缩包。</p>
               <div class="export-actions">
-                <button class="btn btn-success" id="settings-export-all">导出全部数据 (.xlsx)</button>
-                <button class="btn btn-outline" id="settings-export-filtered">按当前搜索/标签导出 (.xlsx)</button>
+                <button class="btn btn-success" id="settings-export-all">导出全部 Excel (.xlsx)</button>
+                <button class="btn btn-outline" id="settings-export-filtered">按当前筛选导出 Excel</button>
+                <button type="button" class="btn btn-outline" id="settings-export-bundle">📦 打包导出 (Excel+名片照片 .zip)</button>
                 <button type="button" class="btn btn-primary" id="settings-import-csv-btn">📤 导入 CSV 客户</button>
               </div>
             </div>
@@ -488,6 +496,9 @@
         <input type="hidden" name="id" />
         <div id="cust-modal-image-wrap" class="modal-img-wrap hidden">
           <img id="cust-modal-img" src="" alt="名片照片" />
+          <div style="margin-top:8px;">
+            <a id="cust-modal-download-img" class="btn btn-sm btn-outline" href="" download>⬇️ 下载名片原图</a>
+          </div>
         </div>
         <div class="form-grid">
           <label>姓名 * <input type="text" name="name" /></label>
@@ -520,6 +531,8 @@
           <label>电话 <input type="text" name="phone" /></label>
           <label>邮箱 <input type="email" name="email" /></label>
           <label>微信 <input type="text" name="wechat" /></label>
+          <label>WhatsApp <input type="text" name="whatsapp" placeholder="+966 50..." /></label>
+          <label>其他社交媒体 <input type="text" name="social_media" placeholder="LinkedIn / Instagram / Facebook..." /></label>
           <label>Telegram 用户名 <input type="text" name="telegram_username" placeholder="不含 @" /></label>
           <label>Telegram Chat ID <input type="text" name="telegram_chat_id" /></label>
           <label>网站 <input type="text" name="website" /></label>

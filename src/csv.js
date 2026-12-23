@@ -117,6 +117,16 @@ export function mapLeadRecordToCustomer(rec, { neededProduct = '', contactType =
   const combinedContactText = [entry, evidence, verify].join('\n');
   const emails = uniqueMatches(combinedContactText, /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g);
   const phones = uniqueMatches(combinedContactText, /\+\d{1,3}(?:[\s-]?\d+){2,5}/g);
+  let whatsapp = '';
+  const waExplicit = combinedContactText.match(/(?:WhatsApp|WA)\s*[:：]?\s*(\+?\d[\d\s()-]{6,20}\d)/i);
+  if (waExplicit) {
+    whatsapp = waExplicit[1].trim();
+  } else if (/WhatsApp/i.test(combinedContactText) && phones.length) {
+    whatsapp = phones[0];
+  }
+  const socialLinks = sources.filter((u) =>
+    /(?:linkedin\.com|instagram\.com|facebook\.com|fb\.com|twitter\.com|x\.com|youtube\.com|tiktok\.com)/i.test(u)
+  );
 
   const noteLines = [];
   const statusParts = [priority, bizType, market].filter(Boolean);
@@ -137,6 +147,8 @@ export function mapLeadRecordToCustomer(rec, { neededProduct = '', contactType =
     country: rec['国家'] || rec['country'] || rec['Country'] || '',
     phone: phones.join(' / '),
     email: emails.join(', '),
+    whatsapp,
+    social_media: socialLinks.join(', '),
     website: sources[0] || '',
     address: extractCityAddress(market, handoff),
     tags: [market, priority, bizType].filter(Boolean).join(', '),
@@ -166,6 +178,17 @@ export function mapGenericRecordToCustomer(rec, { neededProduct = '', contactTyp
     phone: firstNonEmpty(rec, ['电话', '手机', '联系方式', 'phone', 'Phone', 'Mobile', 'Tel']),
     email: firstNonEmpty(rec, ['邮箱', '电子邮件', 'email', 'Email', 'E-mail']),
     wechat: firstNonEmpty(rec, ['微信', '微信号', 'wechat', 'WeChat']),
+    whatsapp: firstNonEmpty(rec, ['WhatsApp', 'whatsapp', 'WA', 'wa']),
+    social_media: firstNonEmpty(rec, [
+      '其他社交媒体',
+      '社交媒体',
+      '社交账号',
+      'social_media',
+      'Social Media',
+      'LinkedIn',
+      'Instagram',
+      'Facebook',
+    ]),
     telegram_username: firstNonEmpty(rec, ['Telegram 用户名', 'Telegram', 'TG', 'telegram_username']),
     website: firstNonEmpty(rec, ['网站', '官网', '网址', 'website', 'Website', 'URL']),
     address: firstNonEmpty(rec, ['地址', '地区', 'address', 'Address', 'Location']),

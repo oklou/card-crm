@@ -165,6 +165,8 @@ export class TelegramService {
     if (c.phone) lines.push(`📞 电话: ${c.phone}`);
     if (c.email) lines.push(`✉️ 邮箱: ${c.email}`);
     if (c.wechat) lines.push(`💬 微信: ${c.wechat}`);
+    if (c.whatsapp) lines.push(`📱 WhatsApp: ${c.whatsapp}`);
+    if (c.social_media) lines.push(`🔗 其他社交: ${c.social_media}`);
     if (c.telegram_username) lines.push(`✈️ Telegram: @${c.telegram_username}`);
     if (c.website) lines.push(`🌐 网站: ${c.website}`);
     if (c.address) lines.push(`📍 地址: ${c.address}`);
@@ -339,7 +341,7 @@ export class TelegramService {
     if (text === '/export') {
       const customers = this.store.listCustomers({ limit: 10000 });
       const messages = this.store.listMessages({ limit: 10000 });
-      const buffer = await generateCustomersExcel(customers, messages);
+      const buffer = await generateCustomersExcel(customers, messages, { uploadsDir: this.uploadsDir });
       await this.sendDocumentBuffer(
         chatId,
         buffer,

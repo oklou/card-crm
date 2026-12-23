@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { initDatabase } from './db.js';
 import { extractCustomerFromImage, parseBusinessCardText } from './ocr.js';
 import { generateCustomersExcel } from './excel.js';
+import { createZipBuffer } from './zip.js';
 import { TelegramService } from './telegram.js';
 import { importCustomersFromCsvText } from './csv.js';
 
@@ -436,7 +437,7 @@ export function createApp({
         limit: 10000,
       });
       const messages = store.listMessages({ limit: 10000 });
-      const buffer = await generateCustomersExcel(customers, messages);
+      const buffer = await generateCustomersExcel(customers, messages, { uploadsDir });
       const filename = `customers_${new Date().toISOString().slice(0, 10)}.xlsx`;
       res.setHeader(
         'Content-Type',
@@ -444,6 +445,65 @@ export function createApp({
       );
       res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
       res.send(buffer);
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Bundle Export: Excel (with embedded photos) + original photos folder (.zip)
+  app.get('/api/export/bundle', requireAuth, async (req, res) => {
+    try {
+      const {
+        q = '',
+        tag = '',
+        needed_product = '',
+        contact_type = '',
+        country = '',
+        company = '',
+        website = '',
+      } = req.query;
+      const customers = store.listCustomers({
+        q,
+        tag,
+        needed_product,
+        contact_type,
+        country,
+        company,
+        website,
+        limit: 10000,
+      });
+      const messages = store.listMessages({ limit: 10000 });
+      const excelBuf = await generateCustomersExcel(customers, messages, { uploadsDir });
+      const dateStr = new Date().toISOString().slice(0, 10);
+      const entries = [{ name: `customers_${dateStr}.xlsx`, data: excelBuf }];
+
+      const usedNames = new Set();
+      for (const c of customers) {
+        if (!c.image_path) continue;
+        const base = path.basename(String(c.image_path));
+        const full = path.join(uploadsDir, base);
+        if (!fs.existsSync(full) || !fs.statSync(full).isFile()) continue;
+
+        const ext = path.extname(base) || '.jpg';
+        const label = [c.id, c.name, c.company]
+          .filter(Boolean)
+          .join('_')
+          .replace(/[\\/:*?"<>|\s]+/g, '_')
+          .replace(/_+/g, '_')
+          .slice(0, 60);
+        let photoName = `photos/${label || c.id}${ext}`;
+        let counter = 2;
+        while (usedNames.has(photoName)) {
+          photoName = `photos/${label || c.id}_${counter++}${ext}`;
+        }
+        usedNames.add(photoName);
+        entries.push({ name: photoName, data: fs.readFileSync(full) });
+      }
+
+      const zipBuf = createZipBuffer(entries);
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', `attachment; filename="customers_bundle_${dateStr}.zip"`);
+      res.send(zipBuf);
     } catch (err) {
       res.status(500).json({ error: err.message });
     }

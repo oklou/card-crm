@@ -37,6 +37,8 @@ export function initDatabase(dbPath) {
       phone TEXT DEFAULT '',
       email TEXT DEFAULT '',
       wechat TEXT DEFAULT '',
+      whatsapp TEXT DEFAULT '',
+      social_media TEXT DEFAULT '',
       telegram_username TEXT DEFAULT '',
       telegram_chat_id TEXT DEFAULT '',
       website TEXT DEFAULT '',
@@ -120,6 +122,12 @@ export function initDatabase(dbPath) {
   if (!cols.includes('country')) {
     db.exec("ALTER TABLE customers ADD COLUMN country TEXT DEFAULT ''");
   }
+  if (!cols.includes('whatsapp')) {
+    db.exec("ALTER TABLE customers ADD COLUMN whatsapp TEXT DEFAULT ''");
+  }
+  if (!cols.includes('social_media')) {
+    db.exec("ALTER TABLE customers ADD COLUMN social_media TEXT DEFAULT ''");
+  }
 
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_customers_product ON customers(needed_product);
@@ -149,6 +157,8 @@ const CUSTOMER_FIELDS = [
   'phone',
   'email',
   'wechat',
+  'whatsapp',
+  'social_media',
   'telegram_username',
   'telegram_chat_id',
   'website',
@@ -360,9 +370,9 @@ export class CRMStore {
     if (q && q.trim()) {
       const like = `%${q.trim()}%`;
       where.push(
-        '(name LIKE ? OR company LIKE ? OR title LIKE ? OR needed_product LIKE ? OR contact_type LIKE ? OR country LIKE ? OR phone LIKE ? OR email LIKE ? OR wechat LIKE ? OR telegram_username LIKE ? OR website LIKE ? OR address LIKE ? OR tags LIKE ? OR notes LIKE ? OR raw_ocr_text LIKE ?)'
+        '(name LIKE ? OR company LIKE ? OR title LIKE ? OR needed_product LIKE ? OR contact_type LIKE ? OR country LIKE ? OR phone LIKE ? OR email LIKE ? OR wechat LIKE ? OR whatsapp LIKE ? OR social_media LIKE ? OR telegram_username LIKE ? OR website LIKE ? OR address LIKE ? OR tags LIKE ? OR notes LIKE ? OR raw_ocr_text LIKE ?)'
       );
-      for (let i = 0; i < 15; i++) params.push(like);
+      for (let i = 0; i < 17; i++) params.push(like);
     }
 
     if (tag && tag.trim()) {
@@ -949,10 +959,10 @@ export class CRMStore {
       const insertCust = this.db.prepare(`
         INSERT INTO customers (
           id, name, company, title, needed_product, contact_type, country,
-          phone, email, wechat, telegram_username, telegram_chat_id,
+          phone, email, wechat, whatsapp, social_media, telegram_username, telegram_chat_id,
           website, address, tags, notes, raw_ocr_text, image_path,
           source, created_by, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       for (const c of bundle.customers || []) {
         const resolvedCountry = c.country || detectCountry(c);
@@ -967,6 +977,8 @@ export class CRMStore {
           c.phone || '',
           c.email || '',
           c.wechat || '',
+          c.whatsapp || '',
+          c.social_media || '',
           c.telegram_username || '',
           c.telegram_chat_id || '',
           c.website || '',

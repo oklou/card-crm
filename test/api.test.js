@@ -156,6 +156,8 @@ if let tiff = image.tiffRepresentation,
       body: JSON.stringify({
         needed_product: 'IPS GAS, IPS 316L',
         contact_type: '核心代理商',
+        whatsapp: '+86 13800138000',
+        social_media: 'https://linkedin.com/in/chenhao',
       }),
     });
     assert.equal(updResp.status, 200);
@@ -180,7 +182,7 @@ if let tiff = image.tiffRepresentation,
     const filteredData = await filteredResp.json();
     assert.equal(filteredData.items.length, 1);
 
-    // 4. Export Excel (.xlsx)
+    // 4. Export Excel (.xlsx) with embedded card photo & Bundle (.zip) with Excel + photos
     const excelResp = await fetch(`${baseUrl}/api/export/excel`, {
       headers: { Cookie: salesCookie },
     });
@@ -192,12 +194,25 @@ if let tiff = image.tiffRepresentation,
     const buf = Buffer.from(await excelResp.arrayBuffer());
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(buf);
+    assert.ok(wb.model.media.length >= 1, 'exported Excel should embed the scanned card image');
     const sheet = wb.getWorksheet('客户信息 (Customers)');
     assert.equal(sheet.getCell('E2').value, 'IPS GAS V2, IPS 316L');
     assert.equal(sheet.getCell('F2').value, '核心代理商');
     assert.equal(sheet.getCell('H2').value, 'haochen@nebula.cn');
     assert.match(String(sheet.getCell('J2').value), /^@chen[hn]ao_tg$/);
     assert.equal(sheet.getCell('R2').value, '销售员小王');
+    assert.equal(sheet.getCell('V2').value, '+86 13800138000');
+    assert.equal(sheet.getCell('W2').value, 'https://linkedin.com/in/chenhao');
+
+    const bundleResp = await fetch(`${baseUrl}/api/export/bundle`, {
+      headers: { Cookie: salesCookie },
+    });
+    assert.equal(bundleResp.status, 200);
+    assert.match(bundleResp.headers.get('content-type'), /application\/zip/);
+    const zipBuf = Buffer.from(await bundleResp.arrayBuffer());
+    assert.equal(zipBuf.subarray(0, 4).toString('binary'), 'PK\x03\x04');
+    assert.ok(zipBuf.includes(Buffer.from('photos/')));
+    assert.ok(zipBuf.includes(Buffer.from('.xlsx')));
 
     // 5. Full backup export and import into a second fresh server instance
     const backupResp = await fetch(`${baseUrl}/api/backup/export`, {

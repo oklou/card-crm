@@ -23,6 +23,8 @@ test('parseBusinessCardText extracts Chinese and English business card fields', 
     手机: +86 138-0013-8000
     邮箱: wei.zhang@xinghe-ai.com
     微信: zhangwei_ai
+    WhatsApp: +86 138 0013 8000
+    LinkedIn: https://www.linkedin.com/in/weizhang
     Telegram: @wei_zhang_tg
     网站: https://www.xinghe-ai.com
     地址: 上海市浦东新区张江高科技园区科苑路88号
@@ -34,6 +36,8 @@ test('parseBusinessCardText extracts Chinese and English business card fields', 
   assert.match(parsed.phone, /138-0013-8000/);
   assert.equal(parsed.email, 'wei.zhang@xinghe-ai.com');
   assert.equal(parsed.wechat, 'zhangwei_ai');
+  assert.equal(parsed.whatsapp, '+86 138 0013 8000');
+  assert.match(parsed.social_media, /linkedin\.com\/in\/weizhang/);
   assert.equal(parsed.telegram_username, 'wei_zhang_tg');
   assert.equal(parsed.website, 'https://www.xinghe-ai.com');
   assert.match(parsed.address, /浦东新区/);
@@ -161,6 +165,8 @@ test('generateCustomersExcel builds valid xlsx workbook with Customers and Messa
       phone: '13912345678',
       email: 'liming@future.cn',
       wechat: 'liming88',
+      whatsapp: '+86 13912345678',
+      social_media: 'https://www.linkedin.com/in/liming',
       telegram_username: 'liming_tg',
       telegram_chat_id: '112233',
       website: 'https://future.cn',
@@ -168,7 +174,8 @@ test('generateCustomersExcel builds valid xlsx workbook with Customers and Messa
       tags: '重点客户',
       notes: '意向合作',
       source: 'web',
-      image_path: '/uploads/demo.jpg',
+      image_path: '/uploads/demo.png',
+      country: '中国',
       created_at: '2026-11-27 22:00:00',
       updated_at: '2026-11-27 22:00:00',
     },
@@ -188,18 +195,31 @@ test('generateCustomersExcel builds valid xlsx workbook with Customers and Messa
     },
   ];
 
-  const buffer = await generateCustomersExcel(customers, messages);
+  // Create a real 1x1 PNG in temp uploadsDir to verify embedded photo in Excel
+  const tmpUploads = fs.mkdtempSync(path.join(os.tmpdir(), 'cardcrm-xlsx-img-'));
+  const tinyPng = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+    'base64'
+  );
+  fs.writeFileSync(path.join(tmpUploads, 'demo.png'), tinyPng);
+
+  const buffer = await generateCustomersExcel(customers, messages, { uploadsDir: tmpUploads });
   assert.ok(Buffer.isBuffer(buffer));
   assert.ok(buffer.length > 1000);
 
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(buffer);
   assert.equal(wb.worksheets.length, 2);
+  assert.ok(wb.model.media.length >= 1, 'Excel workbook should embed customer card image');
   const custSheet = wb.getWorksheet('客户信息 (Customers)');
   assert.equal(custSheet.getCell('B2').value, '李明');
   assert.equal(custSheet.getCell('E2').value, '工业传感器');
   assert.equal(custSheet.getCell('F2').value, '渠道伙伴');
   assert.equal(custSheet.getCell('J2').value, '@liming_tg');
+  assert.equal(custSheet.getCell('U2').value, '中国');
+  assert.equal(custSheet.getCell('V2').value, '+86 13912345678');
+  assert.equal(custSheet.getCell('W2').value, 'https://www.linkedin.com/in/liming');
+  fs.rmSync(tmpUploads, { recursive: true, force: true });
 });
 
 test('macOS Vision OCR recognizes rendered business card image end-to-end', async () => {
