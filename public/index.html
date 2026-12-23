@@ -425,17 +425,18 @@
               <hr class="divider" />
 
               <h3>🧠 OCR 识别引擎</h3>
-              <p class="muted small">默认已启用本地 <strong>macOS Vision 离线中英文 OCR</strong>（<span id="vision-status-label">检测中</span>）。如需更高精度语义提取，可选配 Gemini 或 OpenAI 兼容视觉模型：</p>
+              <p class="muted small">默认已启用本地离线 OCR（<span id="vision-status-label">检测中</span>）。如需更高精度语义提取与纠错，可选配 DeepSeek（基于本地 OCR 文本智能纠错）、Gemini 或 OpenAI 视觉模型：</p>
               <div class="form-grid">
                 <label>AI 增强模式
                   <select name="ai_provider">
                     <option value="none">仅使用本地离线 OCR（免费/快速）</option>
-                    <option value="gemini">Google Gemini Vision</option>
+                    <option value="deepseek">DeepSeek (OCR 文本智能纠错与结构化)</option>
+                    <option value="gemini">Google Gemini Vision (多模态识图)</option>
                     <option value="openai">OpenAI / 兼容接口 (GPT-4o-mini 等)</option>
                   </select>
                 </label>
                 <label>模型名称 (可选)
-                  <input type="text" name="ai_model" placeholder="gemini-2.5-flash / gpt-4o-mini" />
+                  <input type="text" name="ai_model" placeholder="deepseek-chat / gemini-2.5-flash / gpt-4o-mini" />
                 </label>
                 <label>API Key
                   <input type="password" name="ai_api_key" placeholder="留空则不启用 AI" autocomplete="off" />

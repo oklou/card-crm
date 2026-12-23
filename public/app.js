@@ -1512,6 +1512,22 @@ async function loadSettingsAndMeta() {
   }
 }
 
+function updateAIProviderPlaceholders(provider) {
+  const form = $('#settings-form');
+  if (!form) return;
+  const modelInput = form.elements.ai_model;
+  const baseUrlInput = form.elements.ai_base_url;
+  const defaults = {
+    deepseek: { model: '默认: deepseek-chat', baseUrl: '默认: https://api.deepseek.com/v1' },
+    gemini: { model: '默认: gemini-2.5-flash', baseUrl: '默认: https://generativelanguage.googleapis.com' },
+    openai: { model: '默认: gpt-4o-mini', baseUrl: '默认: https://api.openai.com/v1' },
+    none: { model: 'deepseek-chat / gemini-2.5-flash / gpt-4o-mini', baseUrl: '默认官方接口' },
+  };
+  const hint = defaults[provider] || defaults.none;
+  if (modelInput) modelInput.placeholder = hint.model;
+  if (baseUrlInput) baseUrlInput.placeholder = hint.baseUrl;
+}
+
 async function loadAdminSettings() {
   const s = await api('/api/settings');
   const form = $('#settings-form');
@@ -1520,6 +1536,7 @@ async function loadAdminSettings() {
       el.value = s[el.name] || '';
     }
   }
+  updateAIProviderPlaceholders(form.elements.ai_provider?.value || 'none');
 }
 
 async function loadUsers() {
@@ -1693,6 +1710,10 @@ $('#add-user-form')?.addEventListener('submit', async (e) => {
   } catch (err) {
     toast(err.message, 'error');
   }
+});
+
+$('#settings-form')?.elements?.ai_provider?.addEventListener('change', (e) => {
+  updateAIProviderPlaceholders(e.target.value);
 });
 
 $('#settings-form').addEventListener('submit', async (e) => {

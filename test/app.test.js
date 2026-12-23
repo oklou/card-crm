@@ -6,7 +6,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import ExcelJS from 'exceljs';
 import { initDatabase } from '../src/db.js';
-import { parseBusinessCardText, extractCustomerFromImage } from '../src/ocr.js';
+import { parseBusinessCardText, extractCustomerFromImage, enhanceWithAI } from '../src/ocr.js';
 import { generateCustomersExcel } from '../src/excel.js';
 import { TelegramService } from '../src/telegram.js';
 import { parseCSV, mapLeadRecordToCustomer } from '../src/csv.js';
@@ -419,4 +419,49 @@ test('parseBusinessCardText accurately extracts English uppercase cards with DIR
   assert.equal(parsed2.website, 'www.arabait.com.my');
   assert.match(parsed2.phone, /016-3381643/);
   assert.equal(parsed2.country, '马来西亚');
+});
+
+test('enhanceWithAI supports DeepSeek chat completions using OCR text reference', async () => {
+  const originalFetch = globalThis.fetch;
+  let capturedUrl = '';
+  let capturedBody = null;
+  let capturedAuth = '';
+
+  globalThis.fetch = async (url, init) => {
+    capturedUrl = url;
+    capturedAuth = init?.headers?.Authorization || '';
+    capturedBody = JSON.parse(init?.body || '{}');
+    return {
+      ok: true,
+      json: async () => ({
+        choices: [
+          {
+            message: {
+              content: '```json\n{"name":"Besiana Xhemaili","company":"Timikom","title":"Manager","email":"besianaxhemaili@gmail.com","website":"www.timikom.com"}\n```',
+            },
+          },
+        ],
+      }),
+    };
+  };
+
+  try {
+    const res = await enhanceWithAI({
+      imagePath: path.join(ROOT_DIR, 'package.json'),
+      ocrText: 'BESIANA XHEMAILI\nMANAGER\nbesianaxhemailiegmail.com\nwww.timikom.com',
+      settings: {
+        ai_provider: 'deepseek',
+        ai_api_key: 'sk-test-deepseek',
+      },
+    });
+    assert.equal(capturedUrl, 'https://api.deepseek.com/v1/chat/completions');
+    assert.equal(capturedAuth, 'Bearer sk-test-deepseek');
+    assert.equal(capturedBody.model, 'deepseek-chat');
+    assert.equal(capturedBody.response_format?.type, 'json_object');
+    assert.equal(typeof capturedBody.messages[1].content, 'string');
+    assert.equal(res.email, 'besianaxhemaili@gmail.com');
+    assert.equal(res.company, 'Timikom');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

@@ -429,6 +429,37 @@ export function parseBusinessCardText(ocrResult) {
   return result;
 }
 
+function parseAIJson(raw) {
+  const cleaned = String(raw || '{}')
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  return JSON.parse(cleaned || '{}');
+}
+
+async function callChatCompletionsAPI({ baseUrl, apiKey, model, messages, providerLabel }) {
+  const url = `${baseUrl.replace(/\/+$/, '')}/chat/completions`;
+  const resp = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      model,
+      response_format: { type: 'json_object' },
+      messages,
+    }),
+  });
+  if (!resp.ok) {
+    throw new Error(`${providerLabel} API HTTP ${resp.status}`);
+  }
+  const json = await resp.json();
+  const raw = json?.choices?.[0]?.message?.content || '{}';
+  return parseAIJson(raw);
+}
+
 export async function enhanceWithAI({ imagePath, ocrText, settings }) {
   const provider = settings?.ai_provider || 'none';
   const apiKey = settings?.ai_api_key || '';
@@ -437,6 +468,7 @@ export async function enhanceWithAI({ imagePath, ocrText, settings }) {
   }
 
   const prompt = `Extract structured contact / customer details from this business card or photo.
+Fix obvious OCR recognition typos when confident (e.g., missing spaces between words, "e" misread for "@" before common email domains, split/garbled company or job titles).
 Return ONLY valid JSON with these exact string keys (use "" if unknown):
 {
   "name": "",
@@ -456,6 +488,30 @@ Return ONLY valid JSON with these exact string keys (use "" if unknown):
 Note: For telegram_username, omit the leading @. If multiple phones exist, join with " / ".
 OCR text reference:
 ${ocrText || '(none)'}`;
+
+  if (provider === 'deepseek') {
+    if (!String(ocrText || '').trim()) {
+      return null;
+    }
+    const model = settings?.ai_model || 'deepseek-chat';
+    const baseUrl = settings?.ai_base_url || 'https://api.deepseek.com/v1';
+    return callChatCompletionsAPI({
+      baseUrl,
+      apiKey,
+      model,
+      providerLabel: 'DeepSeek',
+      messages: [
+        {
+          role: 'system',
+          content: 'You are a precise business card parser and OCR proofreader. Output valid JSON only.',
+        },
+        {
+          role: 'user',
+          content: prompt,
+        },
+      ],
+    });
+  }
 
   const ext = path.extname(imagePath).toLowerCase();
   const mimeType = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
@@ -485,42 +541,30 @@ ${ocrText || '(none)'}`;
     }
     const json = await resp.json();
     const raw = json?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
-    return JSON.parse(raw);
+    return parseAIJson(raw);
   }
 
   if (provider === 'openai') {
     const model = settings?.ai_model || 'gpt-4o-mini';
-    const baseUrl = (settings?.ai_base_url || 'https://api.openai.com/v1').replace(/\/+$/, '');
-    const url = `${baseUrl}/chat/completions`;
-    const resp = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model,
-        response_format: { type: 'json_object' },
-        messages: [
-          {
-            role: 'user',
-            content: [
-              { type: 'text', text: prompt },
-              {
-                type: 'image_url',
-                image_url: { url: `data:${mimeType};base64,${imageBase64}` },
-              },
-            ],
-          },
-        ],
-      }),
+    const baseUrl = settings?.ai_base_url || 'https://api.openai.com/v1';
+    return callChatCompletionsAPI({
+      baseUrl,
+      apiKey,
+      model,
+      providerLabel: 'OpenAI',
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: prompt },
+            {
+              type: 'image_url',
+              image_url: { url: `data:${mimeType};base64,${imageBase64}` },
+            },
+          ],
+        },
+      ],
     });
-    if (!resp.ok) {
-      throw new Error(`OpenAI API HTTP ${resp.status}`);
-    }
-    const json = await resp.json();
-    const raw = json?.choices?.[0]?.message?.content || '{}';
-    return JSON.parse(raw);
   }
 
   return null;
