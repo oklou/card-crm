@@ -343,11 +343,19 @@ export function parseBusinessCardText(ocrResult) {
     }
   }
 
-  // Precompute domain stems from email/website so logo words like "BrassCraft" or "ARABAIT" aren't mistaken for person names
-  const domainText = `${result.website} ${result.email}`.toLowerCase();
-  const domainTokens = (domainText.match(/[a-z0-9]{4,}/g) || []).filter(
-    (t) => !['http', 'https', 'gmail', 'hotmail', 'outlook', 'yahoo', 'mail', 'info'].includes(t)
-  );
+  // Precompute host domain stems (after @ in emails, or hostname in website) so company logos like "BrassCraft" or "ARABAIT" aren't mistaken for person names
+  const domainParts = [];
+  for (const w of result.website.split(',')) {
+    const host = w.trim().replace(/^https?:\/\//i, '').replace(/^www\./i, '').split('/')[0];
+    if (host) domainParts.push(host.split('.')[0]);
+  }
+  for (const e of result.email.split(',')) {
+    const atIdx = e.indexOf('@');
+    if (atIdx !== -1) domainParts.push(e.slice(atIdx + 1).trim().split('.')[0]);
+  }
+  const domainTokens = domainParts
+    .map((s) => s.toLowerCase().replace(/[^a-z0-9]/g, ''))
+    .filter((t) => t.length >= 4 && !['gmail', 'hotmail', 'outlook', 'yahoo', 'icloud', 'mail'].includes(t));
 
   // Name heuristics: look at remaining lines, preferring larger bounding box height or Chinese 2-4 char names or English 2-3 word capitalized names
   if (!result.name) {
