@@ -6,27 +6,87 @@ import { detectCountry } from './country.js';
 
 const execFileAsync = promisify(execFile);
 
-export async function runTesseractOCR(imagePath) {
-  const langs = ['chi_sim+chi_tra+eng', 'chi_sim+eng', 'eng'];
+const RAPID_OCR_SCRIPT = path.resolve(import.meta.dirname, '..', 'bin', 'rapid_ocr.py');
+const VENV_PYTHON_PATH = path.resolve(import.meta.dirname, '..', '.ocr-venv', 'bin', 'python');
+
+function scoreOcrTextQuality(text) {
+  if (!text) return 0;
+  let score = 0;
+  for (const ch of text) {
+    if (/[a-zA-Z0-9@.+-]/.test(ch)) score += 1.2;
+    else if (/[\u4e00-\u9fa5]/.test(ch)) score += 1.0;
+    else if (/[\s,:;()/]/.test(ch)) score += 0.1;
+    else score -= 0.8;
+  }
+  return score;
+}
+
+export async function runRapidOCR(imagePath, rapidScriptPath = RAPID_OCR_SCRIPT) {
+  if (!fs.existsSync(rapidScriptPath)) {
+    throw new Error(`rapid_ocr.py not found at ${rapidScriptPath}`);
+  }
+  const pythonCandidates = [
+    process.env.CARDCRM_OCR_PYTHON,
+    fs.existsSync(VENV_PYTHON_PATH) ? VENV_PYTHON_PATH : null,
+    'python3',
+  ].filter(Boolean);
+
   let lastErr = null;
-  for (const lang of langs) {
+  for (const pyBin of pythonCandidates) {
     try {
-      const { stdout } = await execFileAsync(
-        'tesseract',
-        [imagePath, 'stdout', '-l', lang, '--psm', '6'],
-        { timeout: 25000, maxBuffer: 4 * 1024 * 1024 }
-      );
-      const text = (stdout || '').trim();
-      const lines = text
-        .split(/\r?\n/)
-        .map((t) => t.trim())
-        .filter(Boolean)
-        .map((t) => ({ text: t, confidence: 0.8 }));
-      return { text, lines, engine: `tesseract(${lang})` };
+      const { stdout } = await execFileAsync(pyBin, [rapidScriptPath, imagePath], {
+        timeout: 45000,
+        maxBuffer: 8 * 1024 * 1024,
+      });
+      const parsed = JSON.parse(stdout.trim());
+      if (parsed.error) {
+        throw new Error(parsed.error);
+      }
+      return {
+        text: parsed.text || '',
+        lines: Array.isArray(parsed.lines) ? parsed.lines : [],
+        engine: 'rapidocr',
+      };
     } catch (err) {
       lastErr = err;
     }
   }
+  throw lastErr || new Error('RapidOCR failed');
+}
+
+export async function runTesseractOCR(imagePath) {
+  const configs = [
+    { lang: 'eng', psm: '3' },
+    { lang: 'chi_sim+eng', psm: '3' },
+    { lang: 'chi_sim+chi_tra+eng', psm: '6' },
+  ];
+  let bestResult = null;
+  let bestScore = -Infinity;
+  let lastErr = null;
+
+  for (const { lang, psm } of configs) {
+    try {
+      const { stdout } = await execFileAsync(
+        'tesseract',
+        [imagePath, 'stdout', '-l', lang, '--oem', '1', '--psm', psm],
+        { timeout: 25000, maxBuffer: 4 * 1024 * 1024 }
+      );
+      const text = (stdout || '').trim();
+      const qScore = scoreOcrTextQuality(text);
+      if (!bestResult || qScore > bestScore) {
+        const lines = text
+          .split(/\r?\n/)
+          .map((t) => t.trim())
+          .filter(Boolean)
+          .map((t) => ({ text: t, confidence: 0.75 }));
+        bestResult = { text, lines, engine: `tesseract(${lang})` };
+        bestScore = qScore;
+      }
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  if (bestResult) return bestResult;
   throw lastErr || new Error('Tesseract OCR failed');
 }
 
@@ -47,33 +107,48 @@ export async function runVisionOCR(imagePath, visionBinaryPath) {
     };
   }
 
-  // Linux / Debian fallback: Tesseract OCR
+  // Linux / Debian: prefer RapidOCR (PP-OCRv4), fall back to Tesseract OCR
   try {
-    return await runTesseractOCR(imagePath);
-  } catch (err) {
-    return {
-      text: '',
-      lines: [],
-      engine: 'none',
-      warning: `未检测到本地 OCR 引擎 (${err.message})，可在设置中配置 AI 视觉增强`,
-    };
+    return await runRapidOCR(imagePath);
+  } catch (rapidErr) {
+    try {
+      return await runTesseractOCR(imagePath);
+    } catch (tessErr) {
+      return {
+        text: '',
+        lines: [],
+        engine: 'none',
+        warning: `未检测到本地 OCR 引擎 (${rapidErr.message}; ${tessErr.message})，可在设置中配置 AI 视觉增强`,
+      };
+    }
   }
 }
 
 const COMPANY_PATTERN =
-  /(公司|集团|科技|网络|信息|贸易|实业|咨询|设计|工作室|研究院|大学|银行|医院|有限|股份|中心|协会|事务所|Co\.?,?\s*Ltd|Ltd\.?|Inc\.?|Corp\.?|LLC|GmbH|Group|Technologies|Technology|Studio|Solutions|Systems|Lab)/i;
+  /(公司|集团|科技|网络|信息|贸易|实业|咨询|设计|工作室|研究院|大学|银行|医院|有限|股份|中心|协会|事务所|Co\.?,?\s*Ltd|Sdn\.?\s*Bhd\.?|Pte\.?\s*Ltd\.?|Ltd\.?|Inc\.?|Corp\.?|LLC|GmbH|B\.?V\.?|Group|Company|Technologies|Technology|Enterprises?|Trading|Industrial|Industries|Engineering|Manufacturing|Supply|Studio|Solutions|Systems|Lab)/i;
 const TITLE_PATTERN =
-  /(CEO|CTO|CFO|COO|CMO|CIO|VP|Director|Manager|Engineer|Founder|Co-Founder|Partner|President|Head|Lead|Specialist|Consultant|Architect|总裁|副总裁|总经理|副总经理|总监|经理|主管|顾问|工程师|架构师|创始人|联合创始人|合伙人|董事长|主任|专家|研究员|教授|博士|销售|市场|商务|运营|产品|负责人)/i;
+  /(CEO|CTO|CFO|COO|CMO|CIO|VP|Director|Manager|Supervisor|Purchas(?:ing|er)|Procurement|Buyer|Coordinator|Representative|Executive|Officer|Engineer|Founder|Co-Founder|Partner|President|Head|Lead|Specialist|Consultant|Architect|Administrator|Assistant|总裁|副总裁|总经理|副总经理|总监|经理|主管|采购|顾问|工程师|架构师|创始人|联合创始人|合伙人|董事长|主任|专家|研究员|教授|博士|销售|市场|商务|运营|产品|负责人)/i;
 const ADDRESS_PATTERN =
-  /(^(?:地址|办公地址|公司地址|Add(?:ress)?)[:：\s]|(?:\d+号|\d+室|\d+楼|\d+层|大厦|广场|园区|街道|大道|大街|路\d*|省.*市|市.*区|Ave\.?|Street|St\.?|Road|Rd\.?|Floor|Suite|Building|Bldg|District|China|Beijing|Shanghai|Shenzhen|Guangzhou|Hangzhou|Hong Kong|Singapore|Tokyo|CA\s+\d{5}|NY\s+\d{5}))/i;
+  /(^(?:地址|办公地址|公司地址|Add(?:ress)?)[:：\s]|(?:\d+号|\d+室|\d+楼|\d+层|大厦|广场|园区|街道|大道|大街|路\d*|省.*市|市.*区|Ave\.?|Street|St\.?|Road|Rd\.?|Place|Pl\.?|Blvd\.?|Lane|Ln\.?|Drive|Dr\.?|Lorong|Industrial\s*Park|Floor|Suite|Building|Bldg|District|China|Beijing|Shanghai|Shenzhen|Guangzhou|Hangzhou|Hong Kong|Singapore|Tokyo|Malaysia|Selangor|Macedonia|[A-Z]{2}\s*\d{5}(?:-\d{4})?))/i;
 const WEBSITE_PATTERN = /(?:https?:\/\/|www\.)[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?:\/[^\s,;]*)?/gi;
+const WEBSITE_TEST_PATTERN = /(?:https?:\/\/|www\.)[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?:\/[^\s,;]*)?/i;
 const EMAIL_PATTERN = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/gi;
+const EMAIL_TEST_PATTERN = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/i;
 const WECHAT_PATTERN = /(?:微信(?:号)?|WeChat|VX|WX)\s*[:：]?\s*([a-zA-Z0-9_-]{5,32})/i;
 const WHATSAPP_PATTERN = /(?:WhatsApp|WA)\s*[:：]?\s*(\+?\d[\d\s()-]{6,20}\d)/i;
 const WHATSAPP_LINK_PATTERN = /wa\.me\/(\d{7,15})/i;
 const SOCIAL_URL_PATTERN = /https?:\/\/(?:[\w-]+\.)?(?:linkedin\.com|instagram\.com|facebook\.com|fb\.com|twitter\.com|x\.com|youtube\.com|tiktok\.com|line\.me)\/[^\s,;)]+/gi;
 const SOCIAL_LABEL_PATTERN = /(?:LinkedIn|Instagram|Facebook|Twitter|X|Line|Skype|YouTube|TikTok)\s*[:：]\s*([^\s,;]+)/gi;
 const TELEGRAM_PATTERN = /(?:Telegram|TG|电报)\s*[:：]?\s*@?([a-zA-Z0-9_]{4,32})/i;
+
+function normalizeFullWidthPunct(str) {
+  return String(str || '')
+    .replace(/（/g, '(')
+    .replace(/）/g, ')')
+    .replace(/：/g, ':')
+    .replace(/；/g, ';')
+    .replace(/－/g, '-');
+}
 
 function normalizePhone(raw) {
   return raw.replace(/\s+/g, ' ').trim();
@@ -83,11 +158,11 @@ function extractPhones(text) {
   const candidates = [];
   // Labeled phones or international / Chinese mobile / landline numbers
   const regex = /(?:\+?\d{1,3}[\s-]?)?(?:\(?\d{2,4}\)?[\s-]?)?\d{3,4}[\s-]?\d{4}(?:[\s-]?\d{2,4})?/g;
-  const lines = text.split(/\r?\n/);
+  const lines = normalizeFullWidthPunct(text).split(/\r?\n/);
 
   for (const line of lines) {
     // Skip lines that look mostly like addresses or postal codes unless labeled
-    const isPhoneLabeled = /(?:手机|电话|座机|传真|Tel|Mobile|Phone|Mob|Cell|Fax|M:|T:)/i.test(line);
+    const isPhoneLabeled = /(?:手机|电话|座机|传真|Tel|Mobile|Phone|Mob|Cell|Direct|Dir|Office|Off|Fax|WhatsApp|WA|M:|T:)/i.test(line);
     const cleanedLine = line.replace(EMAIL_PATTERN, ' ').replace(WEBSITE_PATTERN, ' ');
     const matches = cleanedLine.match(regex) || [];
     for (const m of matches) {
@@ -99,7 +174,7 @@ function extractPhones(text) {
         // Avoid postal codes (6 digits already excluded) or pure building numbers unless labeled
         if (!isPhoneLabeled && digits.length < 8) continue;
         // Prefer excluding fax if clearly labeled as Fax only
-        if (/(?:传真|Fax)\s*[:：]/i.test(line) && !/(?:Tel|Phone|Mobile|电话|手机)/i.test(line)) {
+        if (/(?:传真|Fax)\s*[:：(]?/i.test(line) && !/(?:Tel|Phone|Mobile|Direct|Office|电话|手机)/i.test(line)) {
           continue;
         }
         candidates.push(normalizePhone(m));
@@ -233,7 +308,7 @@ export function parseBusinessCardText(ocrResult) {
   for (let i = 0; i < lines.length; i++) {
     if (consumed.has(i)) continue;
     const line = lines[i];
-    if (ADDRESS_PATTERN.test(line) && !EMAIL_PATTERN.test(line) && !COMPANY_PATTERN.test(line)) {
+    if (ADDRESS_PATTERN.test(line) && !EMAIL_TEST_PATTERN.test(line) && !COMPANY_PATTERN.test(line)) {
       result.address = result.address ? `${result.address} ${line}` : line;
       consumed.add(i);
     }
@@ -244,7 +319,7 @@ export function parseBusinessCardText(ocrResult) {
     for (let i = 0; i < lines.length; i++) {
       if (consumed.has(i)) continue;
       const line = lines[i];
-      if (COMPANY_PATTERN.test(line) && !EMAIL_PATTERN.test(line)) {
+      if (COMPANY_PATTERN.test(line) && !EMAIL_TEST_PATTERN.test(line)) {
         result.company = line;
         consumed.add(i);
         break;
@@ -253,17 +328,25 @@ export function parseBusinessCardText(ocrResult) {
   }
 
   // Title lines
+  let titleIdx = -1;
   if (!result.title) {
     for (let i = 0; i < lines.length; i++) {
       if (consumed.has(i)) continue;
       const line = lines[i];
-      if (TITLE_PATTERN.test(line) && line.length <= 60 && !EMAIL_PATTERN.test(line)) {
+      if (TITLE_PATTERN.test(line) && line.length <= 60 && !EMAIL_TEST_PATTERN.test(line)) {
         result.title = line;
+        titleIdx = i;
         consumed.add(i);
         break;
       }
     }
   }
+
+  // Precompute domain stems from email/website so logo words like "BrassCraft" or "ARABAIT" aren't mistaken for person names
+  const domainText = `${result.website} ${result.email}`.toLowerCase();
+  const domainTokens = (domainText.match(/[a-z0-9]{4,}/g) || []).filter(
+    (t) => !['http', 'https', 'gmail', 'hotmail', 'outlook', 'yahoo', 'mail', 'info'].includes(t)
+  );
 
   // Name heuristics: look at remaining lines, preferring larger bounding box height or Chinese 2-4 char names or English 2-3 word capitalized names
   if (!result.name) {
@@ -278,30 +361,44 @@ export function parseBusinessCardText(ocrResult) {
     for (let i = 0; i < lines.length; i++) {
       if (consumed.has(i)) continue;
       const line = lines[i];
+      const normLine = normalizeFullWidthPunct(line);
       if (
-        EMAIL_PATTERN.test(line) ||
-        WEBSITE_PATTERN.test(line) ||
-        WECHAT_PATTERN.test(line) ||
-        TELEGRAM_PATTERN.test(line) ||
-        /(?:手机|电话|座机|传真|Tel|Mobile|Phone|Fax|Mail|Web|QQ|微信|地址)/i.test(line)
+        EMAIL_TEST_PATTERN.test(normLine) ||
+        WEBSITE_TEST_PATTERN.test(normLine) ||
+        WECHAT_PATTERN.test(normLine) ||
+        TELEGRAM_PATTERN.test(normLine) ||
+        /(?:手机|电话|座机|传真|微信|地址)/.test(normLine) ||
+        /\b(?:Tel|Mobile|Phone|Mob|Cell|Direct|Dir|Office|Fax|E-?mail|Mail|Web|Website|WhatsApp|WA|QQ)\b/i.test(normLine)
       ) {
         continue;
       }
       // Skip pure numbers or phone-like lines
-      const digitRatio = (line.match(/\d/g) || []).length / Math.max(line.length, 1);
-      if (digitRatio > 0.35) continue;
+      const digitRatio = (normLine.match(/\d/g) || []).length / Math.max(normLine.length, 1);
+      if (digitRatio > 0.3) continue;
 
       let score = 0;
-      const clean = line.replace(/[|·•]/g, ' ').trim();
+      const clean = normLine.replace(/[|·•©]/g, ' ').trim();
+      const lowerClean = clean.toLowerCase().replace(/[^a-z0-9]/g, '');
+      // Penalize single-word brand logos that match the company domain stem
+      const matchesDomainBrand =
+        !/\s/.test(clean) &&
+        lowerClean.length >= 4 &&
+        domainTokens.some((tok) => tok.includes(lowerClean) || lowerClean.includes(tok));
+      if (matchesDomainBrand) continue;
+
       // Chinese name: 2-4 CJK chars
       if (/^[\u4e00-\u9fa5]{2,4}$/.test(clean)) score += 50;
       // Chinese name + English name e.g. "张三 Zhang San" or "李明 (Ming Li)"
       else if (/^[\u4e00-\u9fa5]{2,4}\s+[A-Za-z .()]{2,25}$/.test(clean)) score += 45;
-      // English name: 2-3 capitalized words
+      // English name: 2-3 capitalized words (including ALL CAPS like MELANIE HANAWAY)
       else if (/^[A-Z][a-zA-Z'-]+(?:\s+[A-Z]\.?)?(?:\s+[A-Z][a-zA-Z'-]+){1,2}$/.test(clean)) score += 40;
       // Short text in top half
       else if (clean.length >= 2 && clean.length <= 24) score += 15;
 
+      // Boost candidate directly adjacent to detected job title
+      if (titleIdx >= 0 && Math.abs(i - titleIdx) <= 2) {
+        score += 18;
+      }
       // Boost by font box height if available
       const boxH = lineHeights.get(line) || 0;
       score += boxH * 200;

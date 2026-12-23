@@ -374,3 +374,49 @@ test('detectCountry identifies countries from phone, website domain, email, and 
   assert.equal(detectCountry({ website: 'https://asasmodon.com/', address: '沙特 · 利雅得' }), '沙特阿拉伯');
   assert.equal(extractWebsiteDomain('https://www.brothersgas.com/engineering-services/'), 'brothersgas.com');
 });
+
+test('parseBusinessCardText accurately extracts English uppercase cards with DIRECT/FAX/full-width parens', () => {
+  const brassCard = [
+    'BrassCraft',
+    'DIRECT（248)374-3763',
+    'FAX(248)305-6008',
+    '（248)305-6000',
+    'AMASCO COMPANY',
+    'MELANIE HANAWAY',
+    'PURCHASING SUPERVISOR',
+    'E-mail:mhanaway@brasscrafthq.com',
+    'Website:www.brasscraft.com',
+    '39600 ORCHARD HILL PLACE, NOVI, MI 48375-5331',
+  ].join('\n');
+  const parsed1 = parseBusinessCardText(brassCard);
+  assert.equal(parsed1.name, 'MELANIE HANAWAY');
+  assert.equal(parsed1.title, 'PURCHASING SUPERVISOR');
+  assert.equal(parsed1.company, 'AMASCO COMPANY');
+  assert.equal(parsed1.email, 'mhanaway@brasscrafthq.com');
+  assert.equal(parsed1.website, 'www.brasscraft.com');
+  assert.match(parsed1.phone, /\(248\)374-3763/);
+  assert.doesNotMatch(parsed1.phone, /305-6008/);
+  assert.match(parsed1.address, /48375-5331/);
+  assert.equal(parsed1.country, '美国');
+
+  const arabaitCard = [
+    'Baihaqi Ghazali',
+    'Managing Director',
+    'ARABAIT SDN BHD (1315304-U)',
+    'No.17 Lorong Seri Gambut 2',
+    'KJ Techno Industrial Park',
+    '4100 Klang, Selangor, Malaysia',
+    '016-3381643/019-2233646',
+    '03-5166 0727',
+    'baihaqi@arabait.com.my',
+    'www.arabait.com.my',
+  ].join('\n');
+  const parsed2 = parseBusinessCardText(arabaitCard);
+  assert.equal(parsed2.name, 'Baihaqi Ghazali');
+  assert.equal(parsed2.title, 'Managing Director');
+  assert.equal(parsed2.company, 'ARABAIT SDN BHD (1315304-U)');
+  assert.equal(parsed2.email, 'baihaqi@arabait.com.my');
+  assert.equal(parsed2.website, 'www.arabait.com.my');
+  assert.match(parsed2.phone, /016-3381643/);
+  assert.equal(parsed2.country, '马来西亚');
+});

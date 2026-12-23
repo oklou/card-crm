@@ -106,7 +106,7 @@ document.querySelectorAll('[data-close]').forEach((el) => {
 });
 
 // Client-side image compression for mobile camera photos
-async function compressImageFile(file, maxDim = 1800) {
+async function compressImageFile(file, maxDim = 2200) {
   if (!file.type.startsWith('image/')) return file;
   return new Promise((resolve) => {
     const img = new Image();
@@ -114,7 +114,7 @@ async function compressImageFile(file, maxDim = 1800) {
     img.onload = () => {
       URL.revokeObjectURL(url);
       let { width, height } = img;
-      if (width <= maxDim && height <= maxDim && file.size < 1.5 * 1024 * 1024) {
+      if (width <= maxDim && height <= maxDim && file.size < 2.5 * 1024 * 1024) {
         resolve(file);
         return;
       }
@@ -136,7 +136,7 @@ async function compressImageFile(file, maxDim = 1800) {
           resolve(new File([blob], file.name || 'card.jpg', { type: 'image/jpeg' }));
         },
         'image/jpeg',
-        0.88
+        0.92
       );
     };
     img.onerror = () => {

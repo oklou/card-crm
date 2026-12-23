@@ -1,6 +1,8 @@
 node_modules/
 data/
 uploads/
+.ocr-venv/
+__pycache__/
 .env
 .DS_Store
 *.db
