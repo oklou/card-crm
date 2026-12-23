@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { detectCountry } from './country.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -291,6 +292,7 @@ export function parseBusinessCardText(ocrResult) {
     }
   }
 
+  result.country = detectCountry(result);
   return result;
 }
 
@@ -410,6 +412,7 @@ export async function extractCustomerFromImage({ imagePath, visionBinaryPath, se
           }
         }
         parsed.ocr_engine = `${ocrResult.engine}+${settings.ai_provider}`;
+        if (!parsed.country) parsed.country = detectCountry(parsed);
         return parsed;
       }
     } catch (err) {
@@ -417,6 +420,7 @@ export async function extractCustomerFromImage({ imagePath, visionBinaryPath, se
     }
   }
 
+  if (!parsed.country) parsed.country = detectCountry(parsed);
   parsed.ocr_engine = ocrResult.engine;
   return parsed;
 }

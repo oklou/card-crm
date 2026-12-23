@@ -7,9 +7,13 @@ const state = {
   customers: [],
   tags: [],
   categories: { product: [], contact_type: [] },
+  facets: { countries: [], companies: [], websites: [] },
   activeTag: '',
   filterProduct: '',
   filterContactType: '',
+  filterCountry: '',
+  filterCompany: '',
+  filterWebsite: '',
   editingCategoryId: null,
   confirmDeleteCatId: null,
   searchQuery: '',
@@ -753,6 +757,47 @@ $('#manage-categories-btn')?.addEventListener('click', async () => {
   }
 });
 
+function setFacets(facets) {
+  if (!facets) return;
+  state.facets = {
+    countries: facets.countries || [],
+    companies: facets.companies || [],
+    websites: facets.websites || [],
+  };
+
+  const renderFacet = (selId, label, items, currentVal) => {
+    const el = $(selId);
+    if (!el) return;
+    el.innerHTML = [
+      `<option value="">${label}</option>`,
+      ...items.map(
+        (o) => `<option value="${escapeHtml(o.name)}">${escapeHtml(o.name)} (${o.count})</option>`
+      ),
+    ].join('');
+    el.value = currentVal;
+  };
+
+  renderFacet('#filter-country', '全部国家', state.facets.countries, state.filterCountry);
+  renderFacet('#filter-company', '全部公司', state.facets.companies, state.filterCompany);
+  renderFacet('#filter-website', '全部网站', state.facets.websites, state.filterWebsite);
+  updateResetFiltersBtn();
+}
+
+function updateResetFiltersBtn() {
+  const btn = $('#reset-filters-btn');
+  if (!btn) return;
+  const hasFilter = Boolean(
+    state.searchQuery ||
+      state.activeTag ||
+      state.filterProduct ||
+      state.filterContactType ||
+      state.filterCountry ||
+      state.filterCompany ||
+      state.filterWebsite
+  );
+  btn.classList.toggle('hidden', !hasFilter);
+}
+
 // Customers list
 async function loadCustomers() {
   const params = new URLSearchParams();
@@ -760,14 +805,33 @@ async function loadCustomers() {
   if (state.activeTag) params.set('tag', state.activeTag);
   if (state.filterProduct) params.set('needed_product', state.filterProduct);
   if (state.filterContactType) params.set('contact_type', state.filterContactType);
+  if (state.filterCountry) params.set('country', state.filterCountry);
+  if (state.filterCompany) params.set('company', state.filterCompany);
+  if (state.filterWebsite) params.set('website', state.filterWebsite);
   const data = await api(`/api/customers?${params.toString()}`);
   state.customers = data.items || [];
   state.tags = data.stats?.tags || [];
   if (data.categories) setCategories(data.categories);
+  if (data.facets) setFacets(data.facets);
   updateStatsUI(data.stats);
   renderTagFilters();
   renderCustomers();
 }
+
+$('#filter-country')?.addEventListener('change', (e) => {
+  state.filterCountry = e.target.value;
+  loadCustomers();
+});
+
+$('#filter-company')?.addEventListener('change', (e) => {
+  state.filterCompany = e.target.value;
+  loadCustomers();
+});
+
+$('#filter-website')?.addEventListener('change', (e) => {
+  state.filterWebsite = e.target.value;
+  loadCustomers();
+});
 
 $('#filter-product')?.addEventListener('change', (e) => {
   state.filterProduct = e.target.value;
@@ -776,6 +840,19 @@ $('#filter-product')?.addEventListener('change', (e) => {
 
 $('#filter-contact-type')?.addEventListener('change', (e) => {
   state.filterContactType = e.target.value;
+  loadCustomers();
+});
+
+$('#reset-filters-btn')?.addEventListener('click', () => {
+  state.searchQuery = '';
+  state.activeTag = '';
+  state.filterProduct = '';
+  state.filterContactType = '';
+  state.filterCountry = '';
+  state.filterCompany = '';
+  state.filterWebsite = '';
+  const searchEl = $('#search-input');
+  if (searchEl) searchEl.value = '';
   loadCustomers();
 });
 
@@ -829,11 +906,13 @@ function renderCustomers() {
         <div class="cust-info">
           ${c.phone ? `<div>📞 ${escapeHtml(c.phone)}</div>` : ''}
           ${c.email ? `<div>✉️ ${escapeHtml(c.email)}</div>` : ''}
+          ${c.website ? `<div>🌐 <a href="${escapeHtml(/^https?:\/\//i.test(c.website) ? c.website : 'https://' + c.website)}" target="_blank" rel="noopener">${escapeHtml(c.website)}</a></div>` : ''}
           ${c.wechat ? `<div>💬 微信: ${escapeHtml(c.wechat)}</div>` : ''}
           ${tgHandle ? `<div>✈️ TG: ${escapeHtml(tgHandle)}</div>` : ''}
           ${c.address ? `<div>📍 ${escapeHtml(c.address)}</div>` : ''}
         </div>
         <div class="cust-tags">
+          ${c.country ? `<span class="mini-tag" style="background:#dcfce7;color:#166534;">🌍 ${escapeHtml(c.country)}</span>` : ''}
           ${products.map((p) => `<span class="mini-tag product">📦 ${escapeHtml(p)}</span>`).join('')}
           ${c.contact_type ? `<span class="mini-tag ctype">🪪 ${escapeHtml(c.contact_type)}</span>` : ''}
           ${c.created_by ? `<span class="mini-tag">👤 ${escapeHtml(c.created_by)}</span>` : ''}
@@ -1052,6 +1131,9 @@ function triggerExcelExport(filtered = false) {
     if (state.activeTag) params.set('tag', state.activeTag);
     if (state.filterProduct) params.set('needed_product', state.filterProduct);
     if (state.filterContactType) params.set('contact_type', state.filterContactType);
+    if (state.filterCountry) params.set('country', state.filterCountry);
+    if (state.filterCompany) params.set('company', state.filterCompany);
+    if (state.filterWebsite) params.set('website', state.filterWebsite);
   }
   const qs = params.toString();
   window.location.href = `/api/export/excel${qs ? '?' + qs : ''}`;
@@ -1118,6 +1200,7 @@ $('#csv-import-form')?.addEventListener('submit', async (e) => {
       body: JSON.stringify(payload),
     });
     if (res.categories) setCategories(res.categories);
+    if (res.facets) setFacets(res.facets);
     if (res.stats) updateStatsUI(res.stats);
     resBox.textContent = `✅ 导入完成：共读取 ${res.total} 行，成功新增 ${res.insertedCount} 条，跳过重复 ${res.skippedCount} 条。`;
     resBox.classList.remove('hidden');
@@ -1146,6 +1229,7 @@ $('#import-backup-input')?.addEventListener('change', async (e) => {
       body: JSON.stringify(bundle),
     });
     if (res.categories) setCategories(res.categories);
+    if (res.facets) setFacets(res.facets);
     if (res.stats) updateStatsUI(res.stats);
     if (res.telegram) updateTelegramStatusUI(res.telegram);
     await loadCustomers();
@@ -1350,6 +1434,7 @@ async function loadMeta() {
     const meta = await api('/api/meta');
     updateStatsUI(meta.stats);
     if (meta.categories) setCategories(meta.categories);
+    if (meta.facets) setFacets(meta.facets);
     updateTelegramStatusUI(meta.telegram);
     $('#vision-status-label').textContent = meta.visionReady ? '✅ 已就绪' : '⚠️ 未编译';
     const lanBox = $('#lan-urls-box');

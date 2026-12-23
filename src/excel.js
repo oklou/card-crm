@@ -30,6 +30,7 @@ export async function generateCustomersExcel(customers, messages = []) {
     { header: '录入人', key: 'created_by', width: 18 },
     { header: '创建时间', key: 'created_at', width: 20 },
     { header: '更新时间', key: 'updated_at', width: 20 },
+    { header: '国家', key: 'country', width: 16 },
   ];
 
   const headerRow = sheet.getRow(1);
@@ -69,6 +70,7 @@ export async function generateCustomersExcel(customers, messages = []) {
       created_by: c.created_by || '',
       created_at: c.created_at || '',
       updated_at: c.updated_at || '',
+      country: c.country || '',
     });
 
     row.alignment = { vertical: 'middle', wrapText: true };
@@ -85,7 +87,7 @@ export async function generateCustomersExcel(customers, messages = []) {
 
   sheet.autoFilter = {
     from: 'A1',
-    to: `T${Math.max(customers.length + 1, 1)}`,
+    to: `U${Math.max(customers.length + 1, 1)}`,
   };
 
   if (messages && messages.length > 0) {

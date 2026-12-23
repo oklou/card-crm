@@ -10,6 +10,7 @@ import { parseBusinessCardText, extractCustomerFromImage } from '../src/ocr.js';
 import { generateCustomersExcel } from '../src/excel.js';
 import { TelegramService } from '../src/telegram.js';
 import { parseCSV, mapLeadRecordToCustomer } from '../src/csv.js';
+import { detectCountry, extractWebsiteDomain } from '../src/country.js';
 
 const ROOT_DIR = path.resolve(import.meta.dirname, '..');
 const VISION_BIN = path.join(ROOT_DIR, 'bin', 'vision_ocr');
@@ -125,15 +126,19 @@ test('initDatabase migrates legacy customers table without needed_product or con
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cardcrm-legacy-'));
   const dbFile = path.join(tmpDir, 'legacy.db');
   // Create legacy table directly via initDatabase's dependency better-sqlite3
-  execFileSync('node', [
-    '--input-type=module',
-    '-e',
-    `import Database from 'better-sqlite3';
+  execFileSync(
+    'node',
+    [
+      '--input-type=module',
+      '-e',
+      `import Database from 'better-sqlite3';
      const db = new Database(${JSON.stringify(dbFile)});
      db.exec("CREATE TABLE customers (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT DEFAULT '', company TEXT DEFAULT '', title TEXT DEFAULT '', phone TEXT DEFAULT '', email TEXT DEFAULT '', wechat TEXT DEFAULT '', telegram_username TEXT DEFAULT '', telegram_chat_id TEXT DEFAULT '', website TEXT DEFAULT '', address TEXT DEFAULT '', tags TEXT DEFAULT '', notes TEXT DEFAULT '', raw_ocr_text TEXT DEFAULT '', image_path TEXT DEFAULT '', source TEXT DEFAULT 'web', created_at TEXT, updated_at TEXT)");
      db.prepare("INSERT INTO customers (name, company) VALUES ('Old User', 'Old Co')").run();
      db.close();`,
-  ]);
+    ],
+    { cwd: ROOT_DIR }
+  );
   const store = initDatabase(dbFile);
   const rows = store.listCustomers();
   assert.equal(rows.length, 1);
@@ -335,4 +340,17 @@ test('parseCSV and mapLeadRecordToCustomer handle quoted fields, emails, phones,
   assert.equal(gMapped.contact_type, 'ZEP客户');
   assert.equal(gMapped.phone, '13811112222');
   assert.equal(gMapped.email, 'li@eastpipe.cn');
+  assert.equal(gMapped.country, '中国');
+});
+
+test('detectCountry identifies countries from phone, website domain, email, and address', () => {
+  assert.equal(detectCountry({ phone: '+966 50 280 8674' }), '沙特阿拉伯');
+  assert.equal(detectCountry({ phone: '+971 4 396 1620' }), '阿联酋');
+  assert.equal(detectCountry({ phone: '13800138000' }), '中国');
+  assert.equal(detectCountry({ phone: '214-324-9311' }), '美国');
+  assert.equal(detectCountry({ website: 'https://www.royalgas.ae/contact' }), '阿联酋');
+  assert.equal(detectCountry({ website: 'https://gascom.sa/gas-system/' }), '沙特阿拉伯');
+  assert.equal(detectCountry({ email: 'sales@example.co.uk' }), '英国');
+  assert.equal(detectCountry({ website: 'https://asasmodon.com/', address: '沙特 · 利雅得' }), '沙特阿拉伯');
+  assert.equal(extractWebsiteDomain('https://www.brothersgas.com/engineering-services/'), 'brothersgas.com');
 });

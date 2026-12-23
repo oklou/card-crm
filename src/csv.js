@@ -1,3 +1,5 @@
+import { detectCountry } from './country.js';
+
 export function parseCSV(text) {
   const cleanText = String(text || '').replace(/^\uFEFF/, '');
   const rows = [];
@@ -126,12 +128,13 @@ export function mapLeadRecordToCustomer(rec, { neededProduct = '', contactType =
   if (qEn) noteLines.push(`【Suggested Question】${qEn}`);
   if (sources.length) noteLines.push(`【参考来源】${sources.join(' | ')}`);
 
-  return {
+  const mapped = {
     name: extractContactName(handoff, evidence),
     company,
     title: handoff,
     needed_product: rec['需求产品'] || neededProduct || '',
     contact_type: rec['联系人类型'] || contactType || '',
+    country: rec['国家'] || rec['country'] || rec['Country'] || '',
     phone: phones.join(' / '),
     email: emails.join(', '),
     website: sources[0] || '',
@@ -141,6 +144,8 @@ export function mapLeadRecordToCustomer(rec, { neededProduct = '', contactType =
     source: 'csv',
     created_by: createdBy,
   };
+  if (!mapped.country) mapped.country = detectCountry(mapped);
+  return mapped;
 }
 
 function firstNonEmpty(rec, keys) {
@@ -151,23 +156,26 @@ function firstNonEmpty(rec, keys) {
 }
 
 export function mapGenericRecordToCustomer(rec, { neededProduct = '', contactType = '', createdBy = 'CSV导入' } = {}) {
-  return {
+  const mapped = {
     name: firstNonEmpty(rec, ['姓名', '联系人', 'name', 'Name', 'Contact']),
     company: firstNonEmpty(rec, ['公司', '企业', '单位', 'company', 'Company', 'Organization']),
     title: firstNonEmpty(rec, ['职位', '职务', '头衔', 'title', 'Title', 'Position']),
     needed_product: firstNonEmpty(rec, ['需求产品', '产品', '产品归类', 'needed_product', 'Product']) || neededProduct || '',
     contact_type: firstNonEmpty(rec, ['联系人类型', '客户类型', 'contact_type', 'Contact Type']) || contactType || '',
+    country: firstNonEmpty(rec, ['国家', 'country', 'Country']),
     phone: firstNonEmpty(rec, ['电话', '手机', '联系方式', 'phone', 'Phone', 'Mobile', 'Tel']),
     email: firstNonEmpty(rec, ['邮箱', '电子邮件', 'email', 'Email', 'E-mail']),
     wechat: firstNonEmpty(rec, ['微信', '微信号', 'wechat', 'WeChat']),
     telegram_username: firstNonEmpty(rec, ['Telegram 用户名', 'Telegram', 'TG', 'telegram_username']),
     website: firstNonEmpty(rec, ['网站', '官网', '网址', 'website', 'Website', 'URL']),
-    address: firstNonEmpty(rec, ['地址', '地区', '国家', 'address', 'Address', 'Location']),
+    address: firstNonEmpty(rec, ['地址', '地区', 'address', 'Address', 'Location']),
     tags: firstNonEmpty(rec, ['标签', 'tags', 'Tags']),
     notes: firstNonEmpty(rec, ['备注', '说明', 'notes', 'Notes']),
     source: 'csv',
     created_by: createdBy,
   };
+  if (!mapped.country) mapped.country = detectCountry(mapped);
+  return mapped;
 }
 
 export function importCustomersFromCsvText(

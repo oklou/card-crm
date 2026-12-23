@@ -207,6 +207,9 @@
                     <label>网站
                       <input type="text" name="website" placeholder="https://..." />
                     </label>
+                    <label>国家 (可自动识别)
+                      <input type="text" name="country" placeholder="留空保存时按电话/网站自动识别" />
+                    </label>
                     <label class="full">地址
                       <input type="text" name="address" placeholder="办公/联系地址" />
                     </label>
@@ -250,15 +253,25 @@
           <div class="card toolbar">
             <div class="search-box">
               <span>🔍</span>
-              <input type="search" id="search-input" placeholder="搜索姓名、公司、需求产品、联系人类型、电话、邮箱、Telegram 或 OCR 原文..." />
+              <input type="search" id="search-input" placeholder="搜索姓名、公司、国家、网站、需求产品、联系人类型、电话、邮箱或 OCR 原文..." />
             </div>
             <div class="filter-row">
+              <select id="filter-country" class="filter-select">
+                <option value="">全部国家</option>
+              </select>
+              <select id="filter-company" class="filter-select">
+                <option value="">全部公司</option>
+              </select>
+              <select id="filter-website" class="filter-select">
+                <option value="">全部网站</option>
+              </select>
               <select id="filter-product" class="filter-select">
                 <option value="">全部需求产品</option>
               </select>
               <select id="filter-contact-type" class="filter-select">
                 <option value="">全部联系人类型</option>
               </select>
+              <button type="button" class="btn btn-outline btn-sm hidden" id="reset-filters-btn">重置筛选</button>
               <button type="button" class="btn btn-outline btn-sm admin-only" id="manage-categories-btn">🏷️ 分类管理</button>
             </div>
             <div class="tag-filters" id="tag-filters"></div>
@@ -510,6 +523,7 @@
           <label>Telegram 用户名 <input type="text" name="telegram_username" placeholder="不含 @" /></label>
           <label>Telegram Chat ID <input type="text" name="telegram_chat_id" /></label>
           <label>网站 <input type="text" name="website" /></label>
+          <label>国家 (可自动识别) <input type="text" name="country" placeholder="留空按电话/网站自动识别" /></label>
           <label>标签 <input type="text" name="tags" /></label>
           <label class="full">地址 <input type="text" name="address" /></label>
           <label class="full">备注 <textarea name="notes" rows="2"></textarea></label>

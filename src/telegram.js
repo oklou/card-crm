@@ -161,6 +161,7 @@ export class TelegramService {
     if (c.title) lines.push(`💼 职位: ${c.title}`);
     if (c.needed_product) lines.push(`📦 需求产品: ${c.needed_product}`);
     if (c.contact_type) lines.push(`🪪 联系人类型: ${c.contact_type}`);
+    if (c.country) lines.push(`🌍 国家: ${c.country}`);
     if (c.phone) lines.push(`📞 电话: ${c.phone}`);
     if (c.email) lines.push(`✉️ 邮箱: ${c.email}`);
     if (c.wechat) lines.push(`💬 微信: ${c.wechat}`);

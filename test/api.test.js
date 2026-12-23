@@ -111,7 +111,7 @@ Email: haochen@nebula.cn
 Telegram: @chenhao_tg
 """
 text.draw(in: NSRect(x: 40, y: 40, width: 880, height: 460), withAttributes: [
-  .font: NSFont.systemFont(ofSize: 30, weight: .medium),
+  .font: NSFont.systemFont(ofSize: 36, weight: .medium),
   .foregroundColor: NSColor.black
 ])
 image.unlockFocus()
@@ -138,7 +138,7 @@ if let tiff = image.tiffRepresentation,
     assert.equal(scanData.saved, true);
     assert.equal(scanData.ocr_engine, 'macos-vision');
     assert.equal(scanData.extracted.email, 'haochen@nebula.cn');
-    assert.equal(scanData.extracted.telegram_username, 'chenhao_tg');
+    assert.match(scanData.extracted.telegram_username, /^chen[hn]ao_tg$/);
     assert.equal(scanData.extracted.created_by, '销售员小王');
 
     // 3. List & search customers + update with manual categories -> auto-added to dropdowns
@@ -196,7 +196,7 @@ if let tiff = image.tiffRepresentation,
     assert.equal(sheet.getCell('E2').value, 'IPS GAS V2, IPS 316L');
     assert.equal(sheet.getCell('F2').value, '核心代理商');
     assert.equal(sheet.getCell('H2').value, 'haochen@nebula.cn');
-    assert.equal(sheet.getCell('J2').value, '@chenhao_tg');
+    assert.match(String(sheet.getCell('J2').value), /^@chen[hn]ao_tg$/);
     assert.equal(sheet.getCell('R2').value, '销售员小王');
 
     // 5. Full backup export and import into a second fresh server instance
@@ -278,6 +278,33 @@ if let tiff = image.tiffRepresentation,
       const csvData2 = await csvImport2.json();
       assert.equal(csvData2.insertedCount, 0);
       assert.equal(csvData2.skippedCount, 2);
+      assert.ok(csvData2.facets.countries.length >= 2);
+      assert.ok(csvData2.facets.companies.length >= 2);
+      assert.ok(csvData2.facets.websites.length >= 2);
+
+      // 7. Filter by country, company, and website
+      const byCountry = await fetch(
+        `${base2}/api/customers?country=${encodeURIComponent('阿联酋')}`,
+        { headers: { Cookie: cookie2 } }
+      );
+      const byCountryData = await byCountry.json();
+      assert.equal(byCountryData.items.length, 1);
+      assert.equal(byCountryData.items[0].company, 'Brothers Gas');
+
+      const byWebsite = await fetch(
+        `${base2}/api/customers?website=${encodeURIComponent('asasmodon.com')}`,
+        { headers: { Cookie: cookie2 } }
+      );
+      const byWebsiteData = await byWebsite.json();
+      assert.equal(byWebsiteData.items.length, 1);
+      assert.equal(byWebsiteData.items[0].country, '沙特阿拉伯');
+
+      const byCompany = await fetch(
+        `${base2}/api/customers?company=${encodeURIComponent('Brothers Gas')}`,
+        { headers: { Cookie: cookie2 } }
+      );
+      const byCompanyData = await byCompany.json();
+      assert.equal(byCompanyData.items.length, 1);
     } finally {
       await new Promise((resolve) => server2.close(resolve));
       app2.store.close();

@@ -223,6 +223,7 @@ export function createApp({
       user: req.user,
       stats: store.getStats(),
       categories: store.listCategoryOptions(),
+      facets: store.listFilterFacets(),
       telegram: telegramService.getStatus(),
       lanUrls,
       visionReady: process.platform === 'darwin' ? fs.existsSync(visionBin) : true,
@@ -322,14 +323,28 @@ export function createApp({
       tag = '',
       needed_product = '',
       contact_type = '',
+      country = '',
+      company = '',
+      website = '',
       limit = 200,
       offset = 0,
     } = req.query;
-    const items = store.listCustomers({ q, tag, needed_product, contact_type, limit, offset });
+    const items = store.listCustomers({
+      q,
+      tag,
+      needed_product,
+      contact_type,
+      country,
+      company,
+      website,
+      limit,
+      offset,
+    });
     res.json({
       items,
       stats: store.getStats(),
       categories: store.listCategoryOptions(),
+      facets: store.listFilterFacets(),
     });
   });
 
@@ -360,6 +375,7 @@ export function createApp({
         skipped: result.skipped,
         stats: store.getStats(),
         categories: store.listCategoryOptions(),
+        facets: store.listFilterFacets(),
       });
     } catch (err) {
       res.status(400).json({ error: err.message });
@@ -371,7 +387,11 @@ export function createApp({
       const payload = { ...(req.body || {}) };
       if (!payload.created_by) payload.created_by = req.user.name || req.user.email;
       const created = store.createCustomer(payload);
-      res.status(201).json({ item: created, categories: store.listCategoryOptions() });
+      res.status(201).json({
+        item: created,
+        categories: store.listCategoryOptions(),
+        facets: store.listFilterFacets(),
+      });
     } catch (err) {
       res.status(400).json({ error: err.message });
     }
@@ -380,20 +400,41 @@ export function createApp({
   app.put('/api/customers/:id', requireAuth, (req, res) => {
     const updated = store.updateCustomer(req.params.id, req.body);
     if (!updated) return res.status(404).json({ error: '客户不存在' });
-    res.json({ item: updated, categories: store.listCategoryOptions() });
+    res.json({
+      item: updated,
+      categories: store.listCategoryOptions(),
+      facets: store.listFilterFacets(),
+    });
   });
 
   app.delete('/api/customers/:id', requireAuth, (req, res) => {
     const deleted = store.deleteCustomer(req.params.id);
     if (!deleted) return res.status(404).json({ error: '客户不存在' });
-    res.json({ ok: true });
+    res.json({ ok: true, facets: store.listFilterFacets() });
   });
 
   // Excel Export (.xlsx)
   app.get('/api/export/excel', requireAuth, async (req, res) => {
     try {
-      const { q = '', tag = '', needed_product = '', contact_type = '' } = req.query;
-      const customers = store.listCustomers({ q, tag, needed_product, contact_type, limit: 10000 });
+      const {
+        q = '',
+        tag = '',
+        needed_product = '',
+        contact_type = '',
+        country = '',
+        company = '',
+        website = '',
+      } = req.query;
+      const customers = store.listCustomers({
+        q,
+        tag,
+        needed_product,
+        contact_type,
+        country,
+        company,
+        website,
+        limit: 10000,
+      });
       const messages = store.listMessages({ limit: 10000 });
       const buffer = await generateCustomersExcel(customers, messages);
       const filename = `customers_${new Date().toISOString().slice(0, 10)}.xlsx`;
@@ -593,6 +634,7 @@ export function createApp({
         summary,
         stats: store.getStats(),
         categories: store.listCategoryOptions(),
+        facets: store.listFilterFacets(),
         telegram: telegramService.getStatus(),
       });
     } catch (err) {

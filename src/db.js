@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { detectCountry, extractWebsiteDomain } from './country.js';
 
 export function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -32,6 +33,7 @@ export function initDatabase(dbPath) {
       title TEXT DEFAULT '',
       needed_product TEXT DEFAULT '',
       contact_type TEXT DEFAULT '',
+      country TEXT DEFAULT '',
       phone TEXT DEFAULT '',
       email TEXT DEFAULT '',
       wechat TEXT DEFAULT '',
@@ -115,10 +117,14 @@ export function initDatabase(dbPath) {
   if (!cols.includes('created_by')) {
     db.exec("ALTER TABLE customers ADD COLUMN created_by TEXT DEFAULT ''");
   }
+  if (!cols.includes('country')) {
+    db.exec("ALTER TABLE customers ADD COLUMN country TEXT DEFAULT ''");
+  }
 
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_customers_product ON customers(needed_product);
     CREATE INDEX IF NOT EXISTS idx_customers_contact_type ON customers(contact_type);
+    CREATE INDEX IF NOT EXISTS idx_customers_country ON customers(country);
   `);
 
   const userCount = db.prepare('SELECT COUNT(*) AS cnt FROM users').get().cnt;
@@ -128,7 +134,9 @@ export function initDatabase(dbPath) {
     ).run('kanranhu@zep-tech.net', '管理员', 'admin', hashPassword('62790100'));
   }
 
-  return new CRMStore(db);
+  const store = new CRMStore(db);
+  store.backfillMissingCountries();
+  return store;
 }
 
 const CUSTOMER_FIELDS = [
@@ -137,6 +145,7 @@ const CUSTOMER_FIELDS = [
   'title',
   'needed_product',
   'contact_type',
+  'country',
   'phone',
   'email',
   'wechat',
@@ -334,16 +343,26 @@ export class CRMStore {
     return true;
   }
 
-  listCustomers({ q = '', tag = '', needed_product = '', contact_type = '', limit = 200, offset = 0 } = {}) {
+  listCustomers({
+    q = '',
+    tag = '',
+    needed_product = '',
+    contact_type = '',
+    country = '',
+    company = '',
+    website = '',
+    limit = 200,
+    offset = 0,
+  } = {}) {
     const where = [];
     const params = [];
 
     if (q && q.trim()) {
       const like = `%${q.trim()}%`;
       where.push(
-        '(name LIKE ? OR company LIKE ? OR title LIKE ? OR needed_product LIKE ? OR contact_type LIKE ? OR phone LIKE ? OR email LIKE ? OR wechat LIKE ? OR telegram_username LIKE ? OR address LIKE ? OR tags LIKE ? OR notes LIKE ? OR raw_ocr_text LIKE ?)'
+        '(name LIKE ? OR company LIKE ? OR title LIKE ? OR needed_product LIKE ? OR contact_type LIKE ? OR country LIKE ? OR phone LIKE ? OR email LIKE ? OR wechat LIKE ? OR telegram_username LIKE ? OR website LIKE ? OR address LIKE ? OR tags LIKE ? OR notes LIKE ? OR raw_ocr_text LIKE ?)'
       );
-      for (let i = 0; i < 13; i++) params.push(like);
+      for (let i = 0; i < 15; i++) params.push(like);
     }
 
     if (tag && tag.trim()) {
@@ -362,10 +381,72 @@ export class CRMStore {
       params.push(contact_type.trim());
     }
 
+    if (country && country.trim()) {
+      where.push('(country = ?)');
+      params.push(country.trim());
+    }
+
+    if (company && company.trim()) {
+      where.push('(company = ?)');
+      params.push(company.trim());
+    }
+
+    if (website && website.trim()) {
+      const dom = extractWebsiteDomain(website.trim());
+      where.push('(LOWER(website) = ? OR LOWER(website) LIKE ? OR LOWER(website) LIKE ? OR LOWER(website) LIKE ?)');
+      params.push(dom, `%://${dom}%`, `%://www.${dom}%`, `www.${dom}%`);
+    }
+
     const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
     const sql = `SELECT * FROM customers ${whereSql} ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?`;
     params.push(Number(limit), Number(offset));
     return this.db.prepare(sql).all(...params);
+  }
+
+  listFilterFacets() {
+    const countries = this.db
+      .prepare(
+        "SELECT country AS name, COUNT(*) AS count FROM customers WHERE country != '' GROUP BY country ORDER BY count DESC, name ASC"
+      )
+      .all();
+    const companies = this.db
+      .prepare(
+        "SELECT company AS name, COUNT(*) AS count FROM customers WHERE company != '' GROUP BY company ORDER BY count DESC, name ASC"
+      )
+      .all();
+
+    const websiteCounts = new Map();
+    for (const row of this.db.prepare("SELECT website FROM customers WHERE website != ''").all()) {
+      const dom = extractWebsiteDomain(row.website);
+      if (dom) {
+        websiteCounts.set(dom, (websiteCounts.get(dom) || 0) + 1);
+      }
+    }
+    const websites = Array.from(websiteCounts.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+
+    return { countries, companies, websites };
+  }
+
+  backfillMissingCountries() {
+    const rows = this.db
+      .prepare("SELECT id, phone, website, email, address, tags FROM customers WHERE country = '' OR country IS NULL")
+      .all();
+    if (!rows.length) return 0;
+    const upd = this.db.prepare('UPDATE customers SET country = ? WHERE id = ?');
+    let updatedCount = 0;
+    const tx = this.db.transaction(() => {
+      for (const r of rows) {
+        const detected = detectCountry(r);
+        if (detected) {
+          upd.run(detected, r.id);
+          updatedCount++;
+        }
+      }
+    });
+    tx();
+    return updatedCount;
   }
 
   getCustomer(id) {
@@ -378,9 +459,13 @@ export class CRMStore {
       let val = data[field] ?? '';
       if (field === 'telegram_username') val = cleanTelegramUsername(val);
       if (field === 'needed_product') val = normalizeMultiValues(val);
-      if (field === 'contact_type') val = String(val).trim();
+      if (field === 'contact_type' || field === 'country') val = String(val).trim();
       if (field === 'source' && !val) val = 'web';
       clean[field] = String(val);
+    }
+
+    if (!clean.country) {
+      clean.country = detectCountry(clean);
     }
 
     for (const prod of parseMultiValues(clean.needed_product)) {
@@ -399,6 +484,7 @@ export class CRMStore {
     const existing = this.getCustomer(id);
     if (!existing) return null;
 
+    const merged = { ...existing };
     const updates = [];
     const values = [];
     for (const field of CUSTOMER_FIELDS) {
@@ -406,12 +492,26 @@ export class CRMStore {
         let val = data[field] ?? '';
         if (field === 'telegram_username') val = cleanTelegramUsername(val);
         if (field === 'needed_product') val = normalizeMultiValues(val);
-        if (field === 'contact_type') val = String(val).trim();
+        if (field === 'contact_type' || field === 'country') val = String(val).trim();
+        merged[field] = String(val);
         updates.push(`${field} = ?`);
         values.push(String(val));
       }
     }
     if (!updates.length) return existing;
+
+    if (!merged.country) {
+      const detected = detectCountry(merged);
+      if (detected) {
+        const idx = updates.indexOf('country = ?');
+        if (idx >= 0) {
+          values[idx] = detected;
+        } else {
+          updates.push('country = ?');
+          values.push(detected);
+        }
+      }
+    }
 
     if (data.needed_product) {
       for (const prod of parseMultiValues(data.needed_product)) {
@@ -848,13 +948,14 @@ export class CRMStore {
 
       const insertCust = this.db.prepare(`
         INSERT INTO customers (
-          id, name, company, title, needed_product, contact_type,
+          id, name, company, title, needed_product, contact_type, country,
           phone, email, wechat, telegram_username, telegram_chat_id,
           website, address, tags, notes, raw_ocr_text, image_path,
           source, created_by, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       for (const c of bundle.customers || []) {
+        const resolvedCountry = c.country || detectCountry(c);
         insertCust.run(
           c.id ?? null,
           c.name || '',
@@ -862,6 +963,7 @@ export class CRMStore {
           c.title || '',
           c.needed_product || '',
           c.contact_type || '',
+          resolvedCountry,
           c.phone || '',
           c.email || '',
           c.wechat || '',
