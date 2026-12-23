@@ -7,13 +7,15 @@ const state = {
   customers: [],
   tags: [],
   categories: { product: [], contact_type: [] },
-  facets: { countries: [], companies: [], websites: [] },
+  facets: { countries: [], companies: [], websites: [], creators: [], dates: [] },
   activeTag: '',
   filterProduct: '',
   filterContactType: '',
   filterCountry: '',
   filterCompany: '',
   filterWebsite: '',
+  filterCreatedBy: '',
+  filterCreatedDate: '',
   editingCategoryId: null,
   confirmDeleteCatId: null,
   searchQuery: '',
@@ -763,6 +765,8 @@ function setFacets(facets) {
     countries: facets.countries || [],
     companies: facets.companies || [],
     websites: facets.websites || [],
+    creators: facets.creators || [],
+    dates: facets.dates || [],
   };
 
   const renderFacet = (selId, label, items, currentVal) => {
@@ -780,6 +784,8 @@ function setFacets(facets) {
   renderFacet('#filter-country', '全部国家', state.facets.countries, state.filterCountry);
   renderFacet('#filter-company', '全部公司', state.facets.companies, state.filterCompany);
   renderFacet('#filter-website', '全部网站', state.facets.websites, state.filterWebsite);
+  renderFacet('#filter-created-by', '全部添加人', state.facets.creators, state.filterCreatedBy);
+  renderFacet('#filter-created-date', '全部添加日期', state.facets.dates, state.filterCreatedDate);
   updateResetFiltersBtn();
 }
 
@@ -793,7 +799,9 @@ function updateResetFiltersBtn() {
       state.filterContactType ||
       state.filterCountry ||
       state.filterCompany ||
-      state.filterWebsite
+      state.filterWebsite ||
+      state.filterCreatedBy ||
+      state.filterCreatedDate
   );
   btn.classList.toggle('hidden', !hasFilter);
 }
@@ -808,6 +816,8 @@ async function loadCustomers() {
   if (state.filterCountry) params.set('country', state.filterCountry);
   if (state.filterCompany) params.set('company', state.filterCompany);
   if (state.filterWebsite) params.set('website', state.filterWebsite);
+  if (state.filterCreatedBy) params.set('created_by', state.filterCreatedBy);
+  if (state.filterCreatedDate) params.set('created_date', state.filterCreatedDate);
   const data = await api(`/api/customers?${params.toString()}`);
   state.customers = data.items || [];
   state.tags = data.stats?.tags || [];
@@ -843,6 +853,16 @@ $('#filter-contact-type')?.addEventListener('change', (e) => {
   loadCustomers();
 });
 
+$('#filter-created-by')?.addEventListener('change', (e) => {
+  state.filterCreatedBy = e.target.value;
+  loadCustomers();
+});
+
+$('#filter-created-date')?.addEventListener('change', (e) => {
+  state.filterCreatedDate = e.target.value;
+  loadCustomers();
+});
+
 $('#reset-filters-btn')?.addEventListener('click', () => {
   state.searchQuery = '';
   state.activeTag = '';
@@ -851,6 +871,8 @@ $('#reset-filters-btn')?.addEventListener('click', () => {
   state.filterCountry = '';
   state.filterCompany = '';
   state.filterWebsite = '';
+  state.filterCreatedBy = '';
+  state.filterCreatedDate = '';
   const searchEl = $('#search-input');
   if (searchEl) searchEl.value = '';
   loadCustomers();
@@ -919,6 +941,7 @@ function renderCustomers() {
           ${products.map((p) => `<span class="mini-tag product">📦 ${escapeHtml(p)}</span>`).join('')}
           ${c.contact_type ? `<span class="mini-tag ctype">🪪 ${escapeHtml(c.contact_type)}</span>` : ''}
           ${c.created_by ? `<span class="mini-tag">👤 ${escapeHtml(c.created_by)}</span>` : ''}
+          ${c.created_at ? `<span class="mini-tag">📅 ${escapeHtml(String(c.created_at).slice(0, 10))}</span>` : ''}
           ${c.telegram_chat_id ? `<span class="mini-tag tg">Bot 已绑定</span>` : ''}
           ${tags.map((t) => `<span class="mini-tag">${escapeHtml(t)}</span>`).join('')}
         </div>
@@ -1144,6 +1167,8 @@ function buildExportQuery(filtered = false) {
     if (state.filterCountry) params.set('country', state.filterCountry);
     if (state.filterCompany) params.set('company', state.filterCompany);
     if (state.filterWebsite) params.set('website', state.filterWebsite);
+    if (state.filterCreatedBy) params.set('created_by', state.filterCreatedBy);
+    if (state.filterCreatedDate) params.set('created_date', state.filterCreatedDate);
   }
   return params.toString();
 }

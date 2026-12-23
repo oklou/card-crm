@@ -361,6 +361,8 @@ export class CRMStore {
     country = '',
     company = '',
     website = '',
+    created_by = '',
+    created_date = '',
     limit = 200,
     offset = 0,
   } = {}) {
@@ -370,9 +372,9 @@ export class CRMStore {
     if (q && q.trim()) {
       const like = `%${q.trim()}%`;
       where.push(
-        '(name LIKE ? OR company LIKE ? OR title LIKE ? OR needed_product LIKE ? OR contact_type LIKE ? OR country LIKE ? OR phone LIKE ? OR email LIKE ? OR wechat LIKE ? OR whatsapp LIKE ? OR social_media LIKE ? OR telegram_username LIKE ? OR website LIKE ? OR address LIKE ? OR tags LIKE ? OR notes LIKE ? OR raw_ocr_text LIKE ?)'
+        '(name LIKE ? OR company LIKE ? OR title LIKE ? OR needed_product LIKE ? OR contact_type LIKE ? OR country LIKE ? OR phone LIKE ? OR email LIKE ? OR wechat LIKE ? OR whatsapp LIKE ? OR social_media LIKE ? OR telegram_username LIKE ? OR website LIKE ? OR address LIKE ? OR tags LIKE ? OR notes LIKE ? OR raw_ocr_text LIKE ? OR created_by LIKE ? OR created_at LIKE ?)'
       );
-      for (let i = 0; i < 17; i++) params.push(like);
+      for (let i = 0; i < 19; i++) params.push(like);
     }
 
     if (tag && tag.trim()) {
@@ -407,6 +409,16 @@ export class CRMStore {
       params.push(dom, `%://${dom}%`, `%://www.${dom}%`, `www.${dom}%`);
     }
 
+    if (created_by && created_by.trim()) {
+      where.push('(created_by = ?)');
+      params.push(created_by.trim());
+    }
+
+    if (created_date && created_date.trim()) {
+      where.push('(substr(created_at, 1, 10) = ?)');
+      params.push(created_date.trim());
+    }
+
     const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
     const sql = `SELECT * FROM customers ${whereSql} ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?`;
     params.push(Number(limit), Number(offset));
@@ -424,6 +436,16 @@ export class CRMStore {
         "SELECT company AS name, COUNT(*) AS count FROM customers WHERE company != '' GROUP BY company ORDER BY count DESC, name ASC"
       )
       .all();
+    const creators = this.db
+      .prepare(
+        "SELECT created_by AS name, COUNT(*) AS count FROM customers WHERE created_by != '' GROUP BY created_by ORDER BY count DESC, name ASC"
+      )
+      .all();
+    const dates = this.db
+      .prepare(
+        "SELECT substr(created_at, 1, 10) AS name, COUNT(*) AS count FROM customers WHERE created_at != '' GROUP BY substr(created_at, 1, 10) ORDER BY name DESC"
+      )
+      .all();
 
     const websiteCounts = new Map();
     for (const row of this.db.prepare("SELECT website FROM customers WHERE website != ''").all()) {
@@ -436,7 +458,7 @@ export class CRMStore {
       .map(([name, count]) => ({ name, count }))
       .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
 
-    return { countries, companies, websites };
+    return { countries, companies, websites, creators, dates };
   }
 
   backfillMissingCountries() {

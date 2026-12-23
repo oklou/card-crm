@@ -320,6 +320,17 @@ if let tiff = image.tiffRepresentation,
       );
       const byCompanyData = await byCompany.json();
       assert.equal(byCompanyData.items.length, 1);
+
+      assert.ok(csvData2.facets.creators.length >= 1);
+      assert.ok(csvData2.facets.dates.length >= 1);
+      const creatorName = csvData2.facets.creators[0].name;
+      const dateStr = csvData2.facets.dates[0].name;
+      const byCreatorAndDate = await fetch(
+        `${base2}/api/customers?created_by=${encodeURIComponent(creatorName)}&created_date=${encodeURIComponent(dateStr)}`,
+        { headers: { Cookie: cookie2 } }
+      );
+      const byCreatorAndDateData = await byCreatorAndDate.json();
+      assert.ok(byCreatorAndDateData.items.length >= 1);
     } finally {
       await new Promise((resolve) => server2.close(resolve));
       app2.store.close();

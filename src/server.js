@@ -327,6 +327,8 @@ export function createApp({
       country = '',
       company = '',
       website = '',
+      created_by = '',
+      created_date = '',
       limit = 200,
       offset = 0,
     } = req.query;
@@ -338,6 +340,8 @@ export function createApp({
       country,
       company,
       website,
+      created_by,
+      created_date,
       limit,
       offset,
     });
@@ -425,6 +429,8 @@ export function createApp({
         country = '',
         company = '',
         website = '',
+        created_by = '',
+        created_date = '',
       } = req.query;
       const customers = store.listCustomers({
         q,
@@ -434,6 +440,8 @@ export function createApp({
         country,
         company,
         website,
+        created_by,
+        created_date,
         limit: 10000,
       });
       const messages = store.listMessages({ limit: 10000 });
@@ -461,6 +469,8 @@ export function createApp({
         country = '',
         company = '',
         website = '',
+        created_by = '',
+        created_date = '',
       } = req.query;
       const customers = store.listCustomers({
         q,
@@ -470,6 +480,8 @@ export function createApp({
         country,
         company,
         website,
+        created_by,
+        created_date,
         limit: 10000,
       });
       const messages = store.listMessages({ limit: 10000 });
