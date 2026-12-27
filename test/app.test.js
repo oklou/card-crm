@@ -465,3 +465,119 @@ test('enhanceWithAI supports DeepSeek chat completions using OCR text reference'
     globalThis.fetch = originalFetch;
   }
 });
+
+test('Webhook API authenticates with token, ingests single & batch contacts, merges duplicates, and enforces disable toggle', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cardcrm-webhook-'));
+  const { createApp } = await import('../src/server.js');
+  const { app, store, getEffectiveSettings } = createApp({
+    dataDir: path.join(tmpDir, 'data'),
+    uploadsDir: path.join(tmpDir, 'uploads'),
+  });
+
+  const server = app.listen(0);
+  await new Promise((resolve) => server.once('listening', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const token = getEffectiveSettings().webhook_token;
+  assert.ok(token && token.length >= 24, 'auto-generated webhook token should exist');
+
+  try {
+    // 1. Unauthorized without valid token
+    const unauth = await fetch(`${baseUrl}/api/webhook/contacts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Test User', email: 'test@example.com' }),
+    });
+    assert.equal(unauth.status, 401);
+
+    // 2. Ping check succeeds with X-Webhook-Token
+    const pingRes = await fetch(`${baseUrl}/api/webhook/ping`, {
+      headers: { 'X-Webhook-Token': token },
+    });
+    assert.equal(pingRes.status, 200);
+    const pingJson = await pingRes.json();
+    assert.equal(pingJson.ok, true);
+
+    // 3. Single contact with external field aliases (full_name, org, position, products array, linkedin)
+    const pushOne = await fetch(`${baseUrl}/api/webhook/contacts`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Webhook-Token': token,
+      },
+      body: JSON.stringify({
+        full_name: 'Tariq Al-Mansoor',
+        org: 'Riyadh Gas Engineering',
+        position: 'Procurement Lead',
+        tel: '+966 50 555 0199',
+        email: 'tariq@riyadhgas.sa',
+        products: ['IPS GAS', 'IPS Valve'],
+        type: '潜在客户',
+        linkedin: 'https://linkedin.com/in/tariq',
+        note: 'LinkedIn scraper lead',
+        source: 'linkedin-bot',
+        created_by: 'LeadBot',
+      }),
+    });
+    assert.equal(pushOne.status, 201);
+    const pushOneJson = await pushOne.json();
+    assert.equal(pushOneJson.createdCount, 1);
+    assert.equal(pushOneJson.results[0].customer.name, 'Tariq Al-Mansoor');
+    assert.equal(pushOneJson.results[0].customer.country, '沙特阿拉伯');
+    assert.equal(pushOneJson.results[0].customer.needed_product, 'IPS GAS, IPS Valve');
+    assert.equal(pushOneJson.results[0].customer.source, 'linkedin-bot');
+    assert.equal(pushOneJson.results[0].customer.created_by, 'LeadBot');
+
+    // 4. Duplicate push merges new website/whatsapp/product/notes instead of duplicating
+    const pushDup = await fetch(`${baseUrl}/api/webhook/contacts`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        contacts: [
+          {
+            email: 'tariq@riyadhgas.sa',
+            website: 'https://riyadhgas.sa',
+            whatsapp: '+966 50 555 0199',
+            needed_product: 'IPS 316L',
+            notes: 'Confirmed budget Q1',
+          },
+          {
+            company: 'Abu Dhabi Pipe Supply',
+            phone: '+971 50 999 8877',
+            website: 'https://adpipe.ae',
+          },
+          {
+            notes: 'missing identifiers should be rejected cleanly',
+          },
+        ],
+        default_needed_product: 'IPS GAS',
+        default_created_by: 'ScraperBatch',
+      }),
+    });
+    assert.equal(pushDup.status, 201);
+    const pushDupJson = await pushDup.json();
+    assert.equal(pushDupJson.total, 3);
+    assert.equal(pushDupJson.mergedCount, 1);
+    assert.equal(pushDupJson.createdCount, 1);
+    assert.equal(pushDupJson.errorCount, 1);
+
+    const mergedCustomer = store.getCustomer(pushOneJson.results[0].id);
+    assert.equal(mergedCustomer.website, 'https://riyadhgas.sa');
+    assert.equal(mergedCustomer.whatsapp, '+966 50 555 0199');
+    assert.match(mergedCustomer.needed_product, /IPS 316L/);
+    assert.match(mergedCustomer.notes, /LinkedIn scraper lead/);
+    assert.match(mergedCustomer.notes, /Confirmed budget Q1/);
+
+    // 5. Disabling webhook rejects requests with 403
+    store.saveSettings({ webhook_enabled: '0' });
+    const disabledRes = await fetch(`${baseUrl}/api/webhook/ping?token=${encodeURIComponent(token)}`);
+    assert.equal(disabledRes.status, 403);
+  } finally {
+    server.close();
+    store.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

@@ -446,6 +446,40 @@
                 </label>
               </div>
 
+              <hr class="divider" />
+
+              <h3>🔗 Webhook 外部推送接口</h3>
+              <p class="muted small">外部爬虫、AI 获客脚本或自动化工具（n8n / Zapier / Python）可通过此接口直接推送联系人入库，支持单条与批量 JSON，并自动去重与识别国家。</p>
+              <div class="form-grid">
+                <label>接口状态
+                  <select name="webhook_enabled">
+                    <option value="1">✅ 已启用（允许外部推送）</option>
+                    <option value="0">⛔ 已禁用</option>
+                  </select>
+                </label>
+                <label>Webhook 推送地址 (POST)
+                  <div style="display:flex;gap:6px;align-items:center;">
+                    <input type="text" id="webhook-url-input" readonly />
+                    <button type="button" class="btn btn-sm btn-outline" id="copy-webhook-url-btn">复制地址</button>
+                  </div>
+                </label>
+                <label class="full">Webhook Token (请求头 X-Webhook-Token 或 ?token=)
+                  <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                    <input type="text" name="webhook_token" id="webhook-token-input" style="flex:1;min-width:200px;font-family:monospace;" placeholder="点击重新生成或手动设置密钥" autocomplete="off" />
+                    <button type="button" class="btn btn-sm btn-outline" id="copy-webhook-token-btn">复制 Token</button>
+                    <button type="button" class="btn btn-sm btn-outline" id="rotate-webhook-token-btn">🔄 重置密钥</button>
+                    <button type="button" class="btn btn-sm btn-outline" id="test-webhook-btn">🧪 测试连通</button>
+                  </div>
+                </label>
+                <div class="full">
+                  <div class="muted small" style="margin-bottom:4px;">示例请求（支持单条对象或 <code>contacts: [...]</code> 批量数组）：</div>
+                  <pre id="webhook-curl-preview" style="margin:0;padding:10px;border-radius:8px;background:rgba(15,23,42,0.06);font-size:12px;overflow-x:auto;white-space:pre-wrap;"></pre>
+                  <div style="margin-top:6px;">
+                    <button type="button" class="btn btn-sm btn-outline" id="copy-webhook-curl-btn">📋 复制 curl 示例</button>
+                  </div>
+                </div>
+              </div>
+
               <div class="form-actions">
                 <button type="button" class="btn btn-outline" id="tg-toggle-btn">启动/重启 Bot</button>
                 <button type="submit" class="btn btn-primary">💾 保存设置</button>

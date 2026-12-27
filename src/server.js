@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import crypto from 'node:crypto';
 import express from 'express';
 import multer from 'multer';
 import fs from 'node:fs';
@@ -11,6 +12,7 @@ import { generateCustomersExcel } from './excel.js';
 import { createZipBuffer } from './zip.js';
 import { TelegramService } from './telegram.js';
 import { importCustomersFromCsvText } from './csv.js';
+import { ingestWebhookContacts } from './webhook.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
@@ -37,6 +39,15 @@ export function createApp({
     store.seedDefaultCategories();
   }
 
+  // Auto-generate a persistent random Webhook token if none configured yet
+  const initialDbSettings = store.getSettings();
+  if (!initialDbSettings.webhook_token && !process.env.WEBHOOK_TOKEN) {
+    store.saveSettings({
+      webhook_token: crypto.randomBytes(24).toString('hex'),
+      webhook_enabled: initialDbSettings.webhook_enabled ?? '1',
+    });
+  }
+
   function getEffectiveSettings() {
     const dbSettings = store.getSettings();
     return {
@@ -46,6 +57,8 @@ export function createApp({
       ai_api_key: dbSettings.ai_api_key ?? process.env.AI_API_KEY ?? '',
       ai_base_url: dbSettings.ai_base_url ?? process.env.AI_BASE_URL ?? '',
       ai_model: dbSettings.ai_model ?? process.env.AI_MODEL ?? '',
+      webhook_enabled: dbSettings.webhook_enabled ?? process.env.WEBHOOK_ENABLED ?? '1',
+      webhook_token: dbSettings.webhook_token ?? process.env.WEBHOOK_TOKEN ?? '',
     };
   }
 
@@ -114,6 +127,37 @@ export function createApp({
   function requireAdmin(req, res, next) {
     if (req.user?.role !== 'admin') {
       return res.status(403).json({ error: '仅管理员可执行此操作' });
+    }
+    next();
+  }
+
+  function extractWebhookToken(req) {
+    const headerToken = req.headers['x-webhook-token'] || req.headers['x-api-key'];
+    if (headerToken) return String(headerToken).trim();
+    const auth = req.headers.authorization || '';
+    if (auth.startsWith('Bearer ')) return auth.slice(7).trim();
+    if (req.query?.token) return String(req.query.token).trim();
+    return '';
+  }
+
+  function tokensMatch(a, b) {
+    if (!a || !b) return false;
+    const hashA = crypto.createHash('sha256').update(String(a)).digest();
+    const hashB = crypto.createHash('sha256').update(String(b)).digest();
+    return crypto.timingSafeEqual(hashA, hashB);
+  }
+
+  function requireWebhookAuth(req, res, next) {
+    const s = getEffectiveSettings();
+    if (s.webhook_enabled === '0') {
+      return res.status(403).json({ error: 'Webhook 接口已禁用，请在管理后台设置中开启' });
+    }
+    if (!s.webhook_token) {
+      return res.status(503).json({ error: 'Webhook Token 尚未配置' });
+    }
+    const provided = extractWebhookToken(req);
+    if (!tokensMatch(provided, s.webhook_token)) {
+      return res.status(401).json({ error: 'Webhook Token 无效' });
     }
     next();
   }
@@ -604,6 +648,8 @@ export function createApp({
       ai_api_key_set: Boolean(s.ai_api_key),
       ai_base_url: s.ai_base_url,
       ai_model: s.ai_model,
+      webhook_enabled: s.webhook_enabled !== '0' ? '1' : '0',
+      webhook_token: s.webhook_token,
     });
   });
 
@@ -618,12 +664,17 @@ export function createApp({
         'ai_api_key',
         'ai_base_url',
         'ai_model',
+        'webhook_enabled',
+        'webhook_token',
       ];
       for (const key of allowed) {
         if (Object.prototype.hasOwnProperty.call(body, key)) {
-          const val = String(body[key] ?? '').trim();
+          let val = String(body[key] ?? '').trim();
           if ((key === 'telegram_bot_token' || key === 'ai_api_key') && val.includes('••••')) {
             continue;
+          }
+          if (key === 'webhook_enabled') {
+            val = val === '0' || val === 'false' ? '0' : '1';
           }
           toSave[key] = val;
         }
@@ -713,6 +764,36 @@ export function createApp({
       res.status(400).json({ error: err.message });
     }
   });
+
+  app.post('/api/webhook/rotate-token', requireAuth, requireAdmin, (_req, res) => {
+    const nextToken = crypto.randomBytes(24).toString('hex');
+    store.saveSettings({ webhook_token: nextToken });
+    res.json({ ok: true, webhook_token: nextToken });
+  });
+
+  // External Webhook API (authenticated by Webhook Token)
+  app.get('/api/webhook/ping', requireWebhookAuth, (_req, res) => {
+    res.json({
+      ok: true,
+      service: 'card-crm-webhook',
+      stats: store.getStats(),
+    });
+  });
+
+  const handleWebhookPush = (req, res) => {
+    try {
+      const summary = ingestWebhookContacts(store, req.body, { query: req.query });
+      if (summary.results.length === 0 && summary.errors.length > 0) {
+        return res.status(400).json(summary);
+      }
+      res.status(summary.createdCount > 0 ? 201 : 200).json(summary);
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err.message });
+    }
+  };
+
+  app.post('/api/webhook/contacts', requireWebhookAuth, handleWebhookPush);
+  app.post('/api/webhook/customers', requireWebhookAuth, handleWebhookPush);
 
   // SPA fallback
   app.get('*', (req, res) => {

@@ -1528,6 +1528,20 @@ function updateAIProviderPlaceholders(provider) {
   if (baseUrlInput) baseUrlInput.placeholder = hint.baseUrl;
 }
 
+function updateWebhookPreview() {
+  const form = $('#settings-form');
+  if (!form) return;
+  const endpoint = `${window.location.origin}/api/webhook/contacts`;
+  const urlInput = $('#webhook-url-input');
+  if (urlInput) urlInput.value = endpoint;
+
+  const token = form.elements.webhook_token?.value || '<YOUR_WEBHOOK_TOKEN>';
+  const curlPre = $('#webhook-curl-preview');
+  if (curlPre) {
+    curlPre.textContent = `curl -X POST "${endpoint}" \\\n  -H "Content-Type: application/json" \\\n  -H "X-Webhook-Token: ${token}" \\\n  -d '{"name":"John Smith","company":"Gulf Pipe Co.","title":"Procurement Manager","phone":"+971 50 123 4567","email":"john@gulfpipe.ae","website":"https://gulfpipe.ae","needed_product":["IPS GAS"],"contact_type":"ZEP客户","notes":"来自外部开发工具"}'`;
+  }
+}
+
 async function loadAdminSettings() {
   const s = await api('/api/settings');
   const form = $('#settings-form');
@@ -1537,6 +1551,7 @@ async function loadAdminSettings() {
     }
   }
   updateAIProviderPlaceholders(form.elements.ai_provider?.value || 'none');
+  updateWebhookPreview();
 }
 
 async function loadUsers() {
@@ -1714,6 +1729,57 @@ $('#add-user-form')?.addEventListener('submit', async (e) => {
 
 $('#settings-form')?.elements?.ai_provider?.addEventListener('change', (e) => {
   updateAIProviderPlaceholders(e.target.value);
+});
+
+$('#webhook-token-input')?.addEventListener('input', updateWebhookPreview);
+
+async function copyText(text, label) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(`${label}已复制`, 'success');
+  } catch {
+    toast('复制失败，请手动选中复制', 'error');
+  }
+}
+
+$('#copy-webhook-url-btn')?.addEventListener('click', () => {
+  copyText($('#webhook-url-input')?.value || '', 'Webhook 地址');
+});
+
+$('#copy-webhook-token-btn')?.addEventListener('click', () => {
+  copyText($('#webhook-token-input')?.value || '', 'Webhook Token');
+});
+
+$('#copy-webhook-curl-btn')?.addEventListener('click', () => {
+  copyText($('#webhook-curl-preview')?.textContent || '', 'curl 示例');
+});
+
+$('#rotate-webhook-token-btn')?.addEventListener('click', async () => {
+  if (!confirm('重置后旧的 Webhook Token 将立即失效，确定生成新密钥吗？')) return;
+  try {
+    const res = await api('/api/webhook/rotate-token', { method: 'POST' });
+    const input = $('#webhook-token-input');
+    if (input) input.value = res.webhook_token || '';
+    updateWebhookPreview();
+    toast('已生成新的 Webhook Token', 'success');
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+});
+
+$('#test-webhook-btn')?.addEventListener('click', async () => {
+  const token = $('#webhook-token-input')?.value?.trim();
+  if (!token) return toast('请先填写或生成 Webhook Token', 'error');
+  try {
+    const res = await fetch('/api/webhook/ping', {
+      headers: { 'X-Webhook-Token': token },
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    toast(`Webhook 连通正常（当前客户库共 ${data.stats?.total ?? 0} 条）`, 'success');
+  } catch (err) {
+    toast(`Webhook 测试失败: ${err.message}`, 'error');
+  }
 });
 
 $('#settings-form').addEventListener('submit', async (e) => {
